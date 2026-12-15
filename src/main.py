@@ -11,6 +11,7 @@ Every step skips work that is already done, so an interrupted run can simply be 
 
 import argparse
 import logging
+import multiprocessing
 import os
 import shutil
 import threading
@@ -33,7 +34,7 @@ from modules import (
 
 REPOSITORIES_DIR = ROOT / "repositories"
 LOG_DIR = ROOT / "logs"
-DISK_RESERVE = 20 * 2**30  # free bytes a new extraction waits for (an ARVO image takes a few GB)
+DISK_RESERVE = 20 * 2**30  # free bytes per case in progress that a new extraction waits for
 
 
 def setup_logging() -> None:
@@ -55,26 +56,42 @@ def free_disk() -> int:
     return min(shutil.disk_usage(path).free for path in ("/", REPOSITORIES_DIR))
 
 
+def load_cases(projects_dir: Path) -> list[tuple[str, int]]:
+    """(project, localID) of every crash located in /src/<project>.
+
+    Only these sources are measured, so a crash elsewhere, e.g. in a library next to the project, has no function to
+    be matched to.
+    """
+    crashes = [(path.stem, crash) for path in sorted(projects_dir.glob("*.json")) for crash in read_json(path)]
+    cases = [(p, int(crash["localID"])) for p, crash in crashes if crash["location"]["file"].startswith(f"/{p}/")]
+    logging.info("%d of %d crashes are located in the sources of their project", len(cases), len(crashes))
+    return cases
+
+
 def process_cases(cases, llvm_dir: Path, workers: int, *, filter_system_macros: bool, keep: bool) -> None:
     """Extract and measure every case without metrics; at most `workers` cases are in progress at once."""
     REPOSITORIES_DIR.mkdir(exist_ok=True)
     todo = [(p, i) for p, i in cases if not calculate_metrics.metrics_path(DATA_DIR, f"{p}_{i}").exists()]
     logging.info("%d of %d cases need metrics, using %d workers", len(todo), len(cases), workers)
-    disk, active = threading.Condition(), 0
+    disk, active, stopped = threading.Condition(), 0, False
+    spawn = multiprocessing.get_context("spawn")  # forking would copy the locks the other threads hold
 
     def handle(project: str, local_id: int) -> bool:
         nonlocal active
         with disk:  # a new extraction waits for free disk space, unless nothing else is running
-            while active and free_disk() < DISK_RESERVE:
+            while active and not stopped and free_disk() < DISK_RESERVE * (active + 1):
                 disk.wait(timeout=60)
+            if stopped:
+                return False
             active += 1
         case_dir = REPOSITORIES_DIR / f"{project}_{local_id}"
         try:
             get_projects.extract(project, local_id, REPOSITORIES_DIR)
             if (case_dir / get_projects.MARKER).exists():
-                pool.submit(
-                    calculate_metrics.run, case_dir, llvm_dir, DATA_DIR, filter_system_macros=filter_system_macros
-                ).result()
+                with ProcessPoolExecutor(1, spawn, setup_logging) as pool:  # a crash of libclang costs only this case
+                    pool.submit(
+                        calculate_metrics.run, case_dir, llvm_dir, DATA_DIR, filter_system_macros=filter_system_macros
+                    ).result()
         except Exception:
             logging.exception("Case %s failed", case_dir.name)
         finally:
@@ -85,15 +102,21 @@ def process_cases(cases, llvm_dir: Path, workers: int, *, filter_system_macros: 
                 disk.notify_all()
         return calculate_metrics.metrics_path(DATA_DIR, case_dir.name).exists()
 
-    with ProcessPoolExecutor(workers, initializer=setup_logging) as pool, ThreadPoolExecutor(workers) as threads:
-        done = sum(threads.map(lambda case: handle(*case), todo))
+    with ThreadPoolExecutor(workers) as threads:
+        try:
+            done = sum(threads.map(lambda case: handle(*case), todo))
+        except KeyboardInterrupt:
+            with disk:  # cases still waiting for disk space must not start any more
+                stopped = True
+                disk.notify_all()
+            raise
     logging.info("Metrics calculated for %d of %d cases", done, len(todo))
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
-        "--workers", type=int, default=4, help="cases processed in parallel, each needs a few GB of disk (default: 4)"
+        "--workers", type=int, default=4, help="cases processed in parallel, each waits for 20 GB of disk (default: 4)"
     )
     parser.add_argument(
         "--keep-repositories",
@@ -113,13 +136,8 @@ def main() -> None:
         prepare_projects.get_arvo_table(arvo_db)
         llvm_dir = prepare_projects.get_clang_dependencies(ROOT / "toolchain")
         retrieve_arvo_table_data.export_per_project_crashes(arvo_db, DATA_DIR / "arvo-projects")
-        cases = [
-            (path.stem, int(crash["localID"]))
-            for path in sorted((DATA_DIR / "arvo-projects").glob("*.json"))
-            for crash in read_json(path)
-        ]
         process_cases(
-            cases,
+            load_cases(DATA_DIR / "arvo-projects"),
             llvm_dir,
             args.workers,
             filter_system_macros=not args.with_system_macros,

@@ -29,7 +29,8 @@
 2. **ARVO data**: one JSON per project with its crashes and the code location of each.
 3. **Cases**: for each case in parallel, runs `arvo compile` in its Docker image, copies the sources, `/usr/include`
    and `/work` without binaries, computes 16 product metrics per function and 4 git process metrics per file (see
-   [docs/Metrics.md](docs/Metrics.md)) and deletes the copy and the image again.
+   [docs/Metrics.md](docs/Metrics.md)) and deletes the copy and the image again. Cases that crash outside
+   `/src/<project>`, e.g. in a library next to the project, are skipped.
 4. **Results**: matches every vulnerability to its function and reports coverage, precision, recall, lift and
    F1–F3 per threshold, the best thresholds, the overlap between metrics, timings, plots and an HTML report.
 
@@ -41,13 +42,13 @@ Requires [uv](https://docs.astral.sh/uv/), `git`, `curl` and `docker` on Linux (
 
 ```bash
 uv run src/main.py                       # 4 cases at a time
-uv run src/main.py --workers 16          # more cases at a time, each needs a few GB of disk while it runs
+uv run src/main.py --workers 16          # more cases at a time, each waits for 20 GB of free disk
 uv run src/main.py --keep-repositories   # keep the extracted sources, e.g. to recompute metrics without Docker
 uv run src/main.py --with-system-macros  # also count code from system headers and their macros
 ```
 
-Only the cases in progress are on disk; a new case waits while less than 20 GB are free, so a small disk makes the
-run slower, not fail. Docker Hub allows 100 anonymous image pulls per hour, `docker login` raises the limit.
+Only the cases in progress are on disk. A new case waits until 20 GB are free for it and for each running case, so a
+small disk makes the run slower; only a few images are larger (LibreOffice: 26 GB compressed). Docker Hub allows 100 anonymous image pulls per hour, `docker login` raises the limit.
 `arvo.db` is downloaded once; delete it to switch to a newer ARVO release.
 
 Results land in `data/general/` (open `report.html` for the overview), logs in `logs/`. Finished cases are not recomputed, so use a separate checkout for
