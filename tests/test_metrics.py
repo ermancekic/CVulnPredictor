@@ -184,10 +184,12 @@ def test_run_writes_metrics_timings_and_missing_includes(llvm_dir, tmp_path):
     (case / "demo" / "include").mkdir()
     (case / "include").mkdir()  # the image's /usr/include
     (case / "demo" / "include" / "api.h").write_text("typedef int *handle;\n")
+    # main.c only includes the private header, which needs the public one from another directory
+    (case / "demo" / "src" / "private.h").write_text("#include <api.h>\n")
     (case / "include" / "sysonly.h").write_text("#define CHECK(x) if (!(x)) return\n")
     source = case / "demo" / "src" / "main.c"
     source.write_text(
-        '#include "api.h"\n#include <sysonly.h>\n#include "nowhere.h"\n'
+        '#include "private.h"\n#include <sysonly.h>\n#include "nowhere.h"\n'
         "void walk(handle h) { h++; }\n"
         "void guarded(int x) { CHECK(x); }\n"
     )
@@ -198,7 +200,7 @@ def test_run_writes_metrics_timings_and_missing_includes(llvm_dir, tmp_path):
     functions = read_json(data / "metrics" / "demo_1.json")[str(source)]
     assert functions["__project_metrics__"] == dict.fromkeys(PROCESS_METRICS, 0)
     assert set(functions["walk(handle)"]) == set(PRODUCT_METRICS)
-    assert functions["walk(handle)"]["number of pointer arithmetic"] == 1  # api.h was found via -I
+    assert functions["walk(handle)"]["number of pointer arithmetic"] == 1  # api.h was found through private.h
     assert functions["guarded(int)"]["number of if structures without else"] == 0  # sysonly.h is a system header
     assert read_json(data / "logs" / "missing_includes" / "demo_1.json") == {str(source): ["nowhere.h"]}
     with np.load(data / "times" / "demo_1.npz") as times:

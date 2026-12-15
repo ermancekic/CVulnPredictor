@@ -166,33 +166,52 @@ def function_name(cursor) -> str:
 # --- Include resolution --------------------------------------------------------------------------------------------
 
 
-def _header_index(instance_dir: Path) -> dict[str, list[str]]:
-    """Basename -> paths of all headers of the case (project sources, system headers and build directory)."""
-    headers = defaultdict(list)
+def _includes(path: str) -> set[tuple[bool, str]]:
+    """(angled, name) of every #include of a file."""
+    try:
+        with open(path, encoding="utf-8", errors="ignore") as f:
+            return {(m[1] == "<", m[2].replace("\\", "/")) for m in _INCLUDE_RE.finditer(f.read())}
+    except OSError:
+        return set()
+
+
+def include_resolver(instance_dir: Path, system_dirs: list[str], builtin_dir: str):
+    """Return resolve(path) -> (-I flags, includes found nowhere in the case) for the files of one case.
+
+    Include roots are derived for the file's own includes and, transitively, for those of the headers they lead to.
+    Without the transitive part, a private header that includes a public one from another directory is not found,
+    and clang drops every function whose signature uses one of its types.
+    """
+    headers = defaultdict(list)  # basename -> paths of all headers of the case
     for root, _dirs, files in os.walk(instance_dir):
         for name in files:
             if name.endswith((".h", ".hpp")):
                 headers[name].append(os.path.join(root, name))
-    return headers
+    includes_of = functools.cache(_includes)
 
+    @functools.cache
+    def in_system_dir(name: str) -> bool:
+        return any(os.path.isfile(os.path.join(d, name)) for d in (*system_dirs, builtin_dir))
 
-def _include_args(path: str, headers: dict, system_dirs: list[str], builtin_dir: str) -> tuple[list[str], list[str]]:
-    """-I flags for the include roots the file needs, and the includes found nowhere in the case."""
-    with open(path, encoding="utf-8", errors="ignore") as f:
-        includes = {(m[1] == "<", m[2].replace("\\", "/")) for m in _INCLUDE_RE.finditer(f.read())}
-    roots, missing = set(), set()
-    for angled, name in includes:
-        if angled and any(os.path.isfile(os.path.join(d, name)) for d in (*system_dirs, builtin_dir)):
-            continue  # resolved by a system directory, like in the real build
-        candidates = headers.get(posixpath.basename(name), [])
-        if matches := [h for h in candidates if h.endswith("/" + name)]:
-            roots.update(h[: -len(name) - 1] for h in matches)  # root/name == the header
-        elif candidates:
-            roots.update(os.path.dirname(h) for h in candidates)  # e.g. "../inc/x.h" resolves against inc/
-        else:
-            missing.add(name)
-    roots.difference_update(system_dirs)
-    return [arg for root in sorted(roots) for arg in ("-I", root)], sorted(missing)
+    def resolve(path: str) -> tuple[list[str], list[str]]:
+        roots, missing, seen, queue = set(), set(), {path}, [path]
+        while queue:
+            for angled, name in includes_of(queue.pop()):
+                if angled and in_system_dir(name):
+                    continue  # resolved by a system directory, like in the real build
+                candidates = headers.get(posixpath.basename(name), [])
+                if found := [h for h in candidates if h.endswith("/" + name)]:
+                    roots.update(h[: -len(name) - 1] for h in found)  # root/name == the header
+                elif found := candidates:
+                    roots.update(os.path.dirname(h) for h in found)  # e.g. "../inc/x.h" resolves against inc/
+                else:
+                    missing.add(name)
+                queue.extend(h for h in found if h not in seen)
+                seen.update(found)
+        roots.difference_update(system_dirs)
+        return [arg for root in sorted(roots) for arg in ("-I", root)], sorted(missing)
+
+    return resolve
 
 
 def source_files(root: Path) -> list[str]:
@@ -227,10 +246,10 @@ def run(instance_dir: Path, llvm_dir: Path, data_dir: Path, *, filter_system_mac
     missing_log = data_dir / "logs" / "missing_includes" / f"{case}.json"
     missing_log.unlink(missing_ok=True)
 
-    headers = _header_index(instance_dir)
     include_dir = instance_dir / "include"  # /usr/include of the image
     system_dirs = [str(d) for d in (*sorted(include_dir.glob("*-linux-gnu")), include_dir) if d.is_dir()]
     builtin_dir = resource_dir(llvm_dir)
+    resolve_includes = include_resolver(instance_dir, system_dirs, str(builtin_dir / "include"))
     base_args = [
         f"--target={TARGET}",
         "-resource-dir",
@@ -241,7 +260,7 @@ def run(instance_dir: Path, llvm_dir: Path, data_dir: Path, *, filter_system_mac
     result, timings, missing = {}, defaultdict(list), {}
     for path in source_files(instance_dir / case.rpartition("_")[0]):
         try:
-            include_args, missing[path] = _include_args(path, headers, system_dirs, str(builtin_dir / "include"))
+            include_args, missing[path] = resolve_includes(path)
             tu = parse_file(path, include_args + base_args, filter_system_macros=filter_system_macros)
         except OSError as e:
             logging.error("Cannot read %s: %s", path, e)
