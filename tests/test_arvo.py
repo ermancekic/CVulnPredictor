@@ -1,6 +1,5 @@
+import os
 import sqlite3
-import subprocess
-from pathlib import Path
 
 import pytest
 
@@ -80,37 +79,58 @@ def test_export_writes_one_file_per_project(tmp_path):
     }
 
 
-def test_extraction_compiles_copies_and_skips_finished_cases(monkeypatch, tmp_path):
-    calls = []
-
-    def fake_docker(command, **kwargs):
-        calls.append(command[1:])
-        if command[1] == "cp":
-            (Path(command[3]) / Path(command[2].split(":", 1)[1]).name).mkdir()
-        return subprocess.CompletedProcess(command, 0, stdout="c0ffee\n" if command[1] == "create" else "", stderr="")
-
-    monkeypatch.setattr(get_projects.subprocess, "run", fake_docker)
-    arvo = tmp_path / "arvo-projects"
-    write_json(arvo / "aac.json", [{"localID": 7}])
+def test_extraction_compiles_copies_without_binaries_and_skips_finished_cases(monkeypatch, tmp_path):
+    image = tmp_path / "image"  # file system of a fake ARVO image
+    (image / "src" / "aac" / ".git").mkdir(parents=True)
+    (image / "src" / "aac" / "a.c").write_text("int a;\n")
+    (image / "src" / "aac" / ".git" / "pack").write_bytes(b"\x7fELF git objects stay")
+    (image / "src" / "aac" / "fuzzer").write_bytes(b"\x7fELF" + bytes(64))  # build output is skipped
+    (image / "src" / "aac" / "libaac.a").write_bytes(b"!<arch>\n")
+    (image / "usr" / "include").mkdir(parents=True)
+    (image / "usr" / "include" / "stdio.h").write_text("int printf(const char *, ...);\n")
+    (image / "work").mkdir()
+    (image / "work" / "config.h").write_text("#define HAVE_X 1\n")
+    log, limited = tmp_path / "docker.log", tmp_path / "rate-limited"
+    docker = tmp_path / "bin" / "docker"
+    docker.parent.mkdir()
+    docker.write_text(
+        f"""#!/bin/sh
+echo "$@" >> "{log}"
+case "$1" in
+  pull) [ -e "{limited}" ] || {{ touch "{limited}"; echo "toomanyrequests: pull rate limit" >&2; exit 1; }} ;;
+  create) echo c0ffee ;;
+  cp) path="${{2#*:}}"; COPYFILE_DISABLE=1 tar -C "{image}$(dirname "$path")" -cf - "$(basename "$path")" ;;
+esac
+"""
+    )
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{docker.parent}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(get_projects.time, "sleep", lambda seconds: None)
     repositories = tmp_path / "repositories"
     (repositories / "aac_7" / "partial").mkdir(parents=True)  # leftover of an interrupted run
-    image = "cr.cispa.de/d/n132/arvo:7-vul"
-    dest = str(repositories / "aac_7")
 
-    assert get_projects.process_arvo_projects(arvo, repositories) == 1
-    assert calls == [
-        ["pull", "-q", image],
-        ["create", image, "bash", "-lc", "arvo compile"],
-        ["start", "-a", "c0ffee"],
-        ["cp", "c0ffee:/src/aac", dest],
-        ["cp", "c0ffee:/usr/include", dest],
-        ["cp", "c0ffee:/work", dest],
-        ["rm", "-f", "c0ffee"],
-        ["rmi", "-f", image],
+    case = get_projects.extract("aac", 7, repositories)
+
+    assert log.read_text().splitlines() == [
+        "pull -q n132/arvo:7-vul",  # rate limited, so it is pulled again
+        "pull -q n132/arvo:7-vul",
+        "create n132/arvo:7-vul bash -lc arvo compile",
+        "start -a c0ffee",
+        "cp c0ffee:/src/aac -",
+        "cp c0ffee:/usr/include -",
+        "cp c0ffee:/work -",
+        "rm -f -v c0ffee",
+        "rmi -f n132/arvo:7-vul",
     ]
-    assert not (repositories / "aac_7" / "partial").exists()
-    assert read_json(repositories / "aac_7" / get_projects.MARKER)["compiled"] is True
+    assert sorted(str(path.relative_to(case)) for path in case.rglob("*") if path.is_file()) == [
+        ".extracted.json",
+        "aac/.git/pack",
+        "aac/a.c",
+        "include/stdio.h",
+        "work/config.h",
+    ]
+    assert read_json(case / get_projects.MARKER)["compiled"] is True
 
-    calls.clear()
-    assert get_projects.process_arvo_projects(arvo, repositories) == 1
-    assert calls == []  # finished cases are not touched again
+    log.write_text("")
+    get_projects.extract("aac", 7, repositories)
+    assert log.read_text() == ""  # finished cases are not touched again

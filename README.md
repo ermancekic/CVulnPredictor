@@ -25,13 +25,12 @@
 
 ## Pipeline
 
-1. **Preparation**: downloads `arvo.db` and libclang.
+1. **Preparation**: downloads the newest `arvo.db` and libclang.
 2. **ARVO data**: one JSON per project with its crashes and the code location of each.
-3. **Projects**: runs `arvo compile` in the Docker image of every case and copies the sources, `/usr/include` and
-   `/work` to `repositories/`.
-4. **Metrics**: 16 product metrics per function and 4 git process metrics per file, see
-   [docs/Metrics.md](docs/Metrics.md).
-5. **Results**: matches every vulnerability to its function and reports coverage, precision, recall, lift and
+3. **Cases**: for each case in parallel, runs `arvo compile` in its Docker image, copies the sources, `/usr/include`
+   and `/work` without binaries, computes 16 product metrics per function and 4 git process metrics per file (see
+   [docs/Metrics.md](docs/Metrics.md)) and deletes the copy and the image again.
+4. **Results**: matches every vulnerability to its function and reports coverage, precision, recall, lift and
    F1–F3 per threshold, the best thresholds, the overlap between metrics, timings and plots.
 
 Every step skips work that is already done, so a stopped run can simply be restarted.
@@ -41,10 +40,15 @@ Every step skips work that is already done, so a stopped run can simply be resta
 Requires [uv](https://docs.astral.sh/uv/), `git`, `curl` and `docker` on Linux (x86-64, ARM64) or macOS (ARM64).
 
 ```bash
-uv run src/main.py                       # metric step on all CPUs
-uv run src/main.py --workers 16
+uv run src/main.py                       # 4 cases at a time
+uv run src/main.py --workers 16          # more cases at a time, each needs a few GB of disk while it runs
+uv run src/main.py --keep-repositories   # keep the extracted sources, e.g. to recompute metrics without Docker
 uv run src/main.py --with-system-macros  # also count code from system headers and their macros
 ```
+
+Only the cases in progress are on disk; a new case waits while less than 20 GB are free, so a small disk makes the
+run slower, not fail. Docker Hub allows 100 anonymous image pulls per hour, `docker login` raises the limit.
+`arvo.db` is downloaded once; delete it to switch to a newer ARVO release.
 
 Results land in `data/general/`, logs in `logs/`. Finished cases are not recomputed, so use a separate checkout for
 each `--with-system-macros` setting.
