@@ -32,7 +32,7 @@
    [docs/Metrics.md](docs/Metrics.md)) and deletes the copy and the image again. Cases that crash outside
    `/src/<project>`, e.g. in a library next to the project, are skipped.
 4. **Results**: matches every vulnerability to its function and reports coverage, precision, recall, lift and
-   F1–F3 per threshold, the best thresholds, the overlap between metrics, timings, plots and an HTML report.
+   F1–F50 per threshold, the best thresholds, the overlap between metrics, timings, plots and an HTML report.
 
 Every step skips work that is already done, so a stopped run can simply be restarted.
 

@@ -8,6 +8,7 @@ import pytest
 from modules import ROOT, read_json, write_json
 from modules.calculate_metrics import PRODUCT_METRICS
 from modules.calculate_results import (
+    F_BETAS,
     SCORES,
     THRESHOLD_STEPS,
     _is_vulnerable,
@@ -20,6 +21,7 @@ from modules.calculate_results import (
     normalize_location,
     overlap_matrix,
     parameter_count,
+    state_value,
     sweep,
     threshold_state,
 )
@@ -78,9 +80,23 @@ def test_sweep_stops_once_no_vulnerability_is_flagged():
     }
 
 
+def test_thresholds_below_the_first_step_are_refined():
+    thresholds = list(sweep(Counter({0: 5, 250: 1}), [250], step=100, total_methods=6))
+    assert thresholds == ["0", "1", "2", "5", "10", "20", "50", "100", "200"]
+
+
+def test_higher_beta_accepts_more_flagged_functions():
+    states = {"m": {"0": [100, 100, 2_000_000], "1": [100, 50, 200_000], "9": [100, 5, 1_000]}}
+    best = {score: best_thresholds(states, score)["m"] for score in F_BETAS}
+    assert best == {"f1": "9", "f2": "9", "f3": "9", "f5": "9", "f10": "9", "f20": "1", "f50": "1"}
+    # one missed vulnerability weighs like beta^2 false alarms: F10 = 101 TP / (101 TP + 100 FN + FP)
+    assert state_value(states["m"]["9"], "f10") == pytest.approx(101 * 5 / (101 * 5 + 100 * 95 + 995))
+
+
 def test_analysis_matches_the_reference(tmp_path):
     """tests/data/analysis/expected holds the output of the original implementation on the same data, except
-    for threshold 0, where the original still counted the methods of the cases it leaves out (coverage 1.18)."""
+    for threshold 0, where the original still counted the methods of the cases it leaves out (coverage 1.18).
+    The thresholds below the first step are new and not part of it."""
     data = tmp_path / "data"
     shutil.copytree(ANALYSIS / "arvo-projects", data / "arvo-projects")
     for path in (ANALYSIS / "metrics").glob("*.json"):  # stored uncompressed to keep the fixture readable
@@ -89,8 +105,11 @@ def test_analysis_matches_the_reference(tmp_path):
     states = calculate_results(data)
 
     general = data / "general"
-    for name in ("result_states.json", "methods_total.json", "deleted_vulns.json", "vulnerable_functions.json"):
+    for name in ("methods_total.json", "deleted_vulns.json", "vulnerable_functions.json"):
         assert read_json(general / name) == read_json(ANALYSIS / "expected" / name), name
+    expected = read_json(ANALYSIS / "expected" / "result_states.json")
+    coarse = {m: {t: row for t, row in rows.items() if int(t) % THRESHOLD_STEPS[m] == 0} for m, rows in states.items()}
+    assert coarse == expected
     assert all(rows["0"][3:5] == [1.0, 1.0] for rows in states.values())  # coverage and lift at threshold 0
     for score in SCORES:
         assert (general / f"overlap_matrix_{score}.json").exists()
@@ -123,7 +142,8 @@ def test_threshold_state_reproduces_the_thesis_results(variant):
 def test_highest_scores_reproduce_the_thesis_tables():
     highest_lift, highest_f = highest_scores(read_json(THESIS / "with_system_makros" / "result_states.json"))
     assert highest_lift == read_json(THESIS / "with_system_makros" / "highest_lift.json")
-    assert highest_f == read_json(THESIS / "with_system_makros" / "highest_f_scores.json")
+    thesis = read_json(THESIS / "with_system_makros" / "highest_f_scores.json")
+    assert {metric: {f: best[f] for f in ("f1", "f2", "f3")} for metric, best in highest_f.items()} == thesis
 
 
 def test_thesis_overlap_diagonal_is_found_at_best_f3_threshold():

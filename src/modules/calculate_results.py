@@ -5,6 +5,10 @@ up in the metrics of that case by file path, function name and parameter count; 
 not found at all are left out of the analysis. One pass over data/metrics collects, per metric, how many functions
 have each value, plus the metric values of every vulnerable function. Sweeping the threshold from 0 in fixed steps
 until no vulnerability is flagged any more then gives coverage, precision, recall, lift and F1-F3 per threshold.
+
+F-beta weighs one missed vulnerability like beta^2 false alarms. With one vulnerability among some 20,000 functions,
+F1-F3 therefore pick strict thresholds, as lift does, and find 0.5 to 2.4% of the vulnerabilities. F5, F10, F20 and F50
+trade more flagged functions for more findings; from about F100 on, flagging everything wins for most metrics.
 """
 
 import logging
@@ -21,7 +25,7 @@ from matplotlib.figure import Figure
 from . import read_json, write_json
 from .metrics.project_metrics import PROCESS_METRICS
 
-# Threshold increment per metric for the sweep.
+# Threshold increment per metric for the sweep (below the first one, sweep_thresholds adds 1, 2, 5, 10, 20, ...).
 THRESHOLD_STEPS = {
     "lines of code": 100,
     "cyclomatic complexity": 100,
@@ -45,7 +49,7 @@ THRESHOLD_STEPS = {
     "NumDevs": 5,
 }
 
-# One row of result_states.json: {metric: {threshold: [fields in this order]}}
+# One row of result_states.json: {metric: {threshold: [fields in this order]}}; state_value reads it
 STATE_FIELDS = (
     "total_vulns",
     "found_vulns",
@@ -62,7 +66,8 @@ STATE_FIELDS = (
     "f2",
     "f3",
 )
-SCORES = ("lift", "f1", "f2", "f3")
+F_BETAS = {"f1": 1, "f2": 2, "f3": 3, "f5": 5, "f10": 10, "f20": 20, "f50": 50}
+SCORES = ("lift", *F_BETAS)
 
 _OPERATOR_RE = re.compile(r"(?:^|::|\s)(operator)(?!\w)")  # the keyword, not e.g. handle_operator_token
 
@@ -235,25 +240,52 @@ def threshold_state(total_vulns: int, found: int, selected: int, total_methods: 
     return [total_vulns, found, selected, coverage, lift, precision, recall, f1, tp, fp, tn, fn, f2, f3]
 
 
+def state_value(row: list, name: str) -> float | None:
+    """A field or score of a result_states.json row; None if it is undefined or missing in older, shorter rows.
+
+    All F-scores follow from the counts, so each beta also works on results stored before it was added.
+    """
+    if name in F_BETAS:
+        total, found, selected = row[:3]
+        return _f_beta(F_BETAS[name], found / selected if selected else None, found / total if total else None)
+    index = STATE_FIELDS.index(name)
+    return row[index] if index < len(row) else None
+
+
+def sweep_thresholds(step: int):
+    """0, then 1, 2, 5, 10, 20, 50, ... below `step`, then step, 2*step, 3*step, ... without end.
+
+    Most functions have small values, so the best thresholds of F20 and F50 often lie below the first step.
+    """
+    yield 0
+    small = (digit * 10**power for power in range(len(str(step))) for digit in (1, 2, 5))
+    yield from (threshold for threshold in small if threshold < step)
+    threshold = step
+    while True:
+        yield threshold
+        threshold += step
+
+
 def sweep(histogram: Counter, vulnerable_values: list[int], step: int, total_methods: int) -> dict[str, list]:
-    """States for thresholds 0, step, 2*step, ... as long as at least one vulnerability is flagged."""
+    """States for the sweep_thresholds of `step` as long as at least one vulnerability is flagged."""
     values = sorted(histogram)
     selected_from = list(accumulate(reversed([histogram[v] for v in values])))[::-1] + [0]  # functions >= values[i]
     vulnerable_values = sorted(vulnerable_values)
-    states, threshold = {}, 0
-    while (found := len(vulnerable_values) - bisect_left(vulnerable_values, threshold)) > 0:
+    states = {}
+    for threshold in sweep_thresholds(step):
+        found = len(vulnerable_values) - bisect_left(vulnerable_values, threshold)
+        if not found:
+            break
         selected = selected_from[bisect_left(values, threshold)]
         states[str(threshold)] = threshold_state(len(vulnerable_values), found, selected, total_methods)
-        threshold += step
     return states
 
 
 def best_thresholds(states: dict, score: str) -> dict[str, str]:
     """Per metric the (lowest) threshold with the highest `score`."""
-    field = STATE_FIELDS.index(score)
     best = {}
     for metric, rows in states.items():
-        scored = [(threshold, row[field]) for threshold, row in rows.items() if row[field] is not None]
+        scored = [(t, value) for t, row in rows.items() if (value := state_value(row, score)) is not None]
         if scored:
             best[metric] = max(scored, key=lambda item: item[1])[0]
     return best
@@ -263,18 +295,17 @@ def highest_scores(states: dict) -> tuple[dict, dict]:
     """Contents of highest_lift.json and highest_f_scores.json: per metric the best threshold of each score."""
 
     def best(score: str, name: str) -> dict[str, dict]:
-        field = STATE_FIELDS.index(score)
         return {
             metric: {
                 "threshold": threshold,
-                name: states[metric][threshold][field],
-                "methods": states[metric][threshold][STATE_FIELDS.index("total_methods")],
-                "found_vulns": states[metric][threshold][STATE_FIELDS.index("found_vulns")],
+                name: state_value(states[metric][threshold], score),
+                "methods": state_value(states[metric][threshold], "total_methods"),
+                "found_vulns": state_value(states[metric][threshold], "found_vulns"),
             }
             for metric, threshold in sorted(best_thresholds(states, score).items())
         }
 
-    f_scores = {score: best(score, "score") for score in ("f1", "f2", "f3")}
+    f_scores = {score: best(score, "score") for score in F_BETAS}
     return best("lift", "lift"), {
         metric: {score: f_scores[score].get(metric) for score in f_scores} for metric in f_scores["f1"]
     }
@@ -306,13 +337,14 @@ def _save(fig: Figure, path: Path) -> None:
     fig.savefig(path)
 
 
-# file suffix, title suffix, y label, curves as (state field, legend label)
+# file suffix, title suffix, y label, curves as (state field or score, legend label)
 _PLOTS = (
     ("", "", "Lift", (("lift", None),)),
     ("_f1", " (F1)", "F1-Score", (("f1", None),)),
     ("_f2", " (F2)", "F2-Score", (("f2", None),)),
     ("_f3", " (F3)", "F3-Score", (("f3", None),)),
     ("_f_scores", " (F1/F2/F3)", "F-Score", (("f1", "F1"), ("f2", "F2"), ("f3", "F3"))),
+    ("_f_scores_high", " (F5/F10/F20/F50)", "F-Score", tuple((f, f.upper()) for f in ("f5", "f10", "f20", "f50"))),
     ("_precision", " (Precision)", "Precision", (("precision", None),)),
     ("_recall", " (Recall)", "Recall", (("recall", None),)),
     ("_prec_rec", " (Precision/Recall)", "Score", (("precision", "Precision"), ("recall", "Recall"))),
@@ -327,10 +359,10 @@ def plot_graphs(states: dict, plots_dir: Path) -> int:
         for suffix, title, ylabel, curves in _PLOTS:
             lines = []
             for field, label in curves:
-                index = STATE_FIELDS.index(field)
-                points = sorted((float(t), row[index]) for t, row in rows.items() if row[index] is not None)
-                if field == "recall":
-                    points = points[1:]  # recall is 1 at threshold 0 by construction and would dwarf the curve
+                values = ((float(t), state_value(row, field)) for t, row in rows.items())
+                points = sorted((t, value) for t, value in values if value is not None)
+                if field == "recall":  # near 1 below the first step, which would dwarf the curve
+                    points = [point for point in points if point[0] >= THRESHOLD_STEPS.get(metric, 1)]
                 if points:
                     lines.append((label, points))
             if not lines:

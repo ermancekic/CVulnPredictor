@@ -63,6 +63,26 @@ of a deleted one does not inherit the deleted file's history. All four come from
 repository, whose duration is shared out over the repository's files and recorded as the computation time of each of
 the four.
 
+## Scores
+
+A metric flags every function whose value reaches a threshold. Lift is the share of vulnerabilities found divided by
+the share of functions flagged; 1 is random choice. F_β combines precision and recall and weighs one missed
+vulnerability like β² false alarms:
+
+| Score | One missed vulnerability weighs like | Found at the best threshold | Functions flagged |
+|---|---|---|---|
+| F1, F2, F3 | 1, 4, 9 false alarms | 0.5 to 2.4% | 0.01 to 0.2% |
+| F5 | 25 false alarms | 5% | 0.3 to 0.5% |
+| F10 | 100 false alarms | 8 to 10% | about 1% |
+| F20 | 400 false alarms | 19% | about 3% |
+| F50 | 2,500 false alarms | about half | about 20% |
+
+The last two columns are the medians over the product metrics in `result_data/`. Its thresholds are coarse: for F50,
+up to 5 of 16 metrics can only flag everything, so new runs, which also try small thresholds, will differ. With one
+vulnerability among some 20,000 functions, the usual F1 to F3 hardly value finding more. From about F100 on, flagging
+every function wins for most metrics. Thresholds run from 0 in fixed steps per metric; below the first step, 1, 2, 5,
+10, 20, ... are tried as well, because that is where the best thresholds for F20 and F50 often lie.
+
 ## System-macro filter
 
 By default, nodes located in system headers (the image's `/usr/include`, the compiler's builtin headers) and nodes

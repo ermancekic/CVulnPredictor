@@ -14,10 +14,10 @@ import re
 from pathlib import Path
 
 from . import read_json
-from .calculate_results import SCORES, STATE_FIELDS, best_thresholds, found_by_metric
+from .calculate_results import F_BETAS, SCORES, STATE_FIELDS, best_thresholds, found_by_metric, state_value
 
 F = {name: i for i, name in enumerate(STATE_FIELDS)}
-SCORE_NAMES = {"lift": "lift", "f1": "F1", "f2": "F2", "f3": "F3"}
+SCORE_NAMES = {"lift": "lift", **{score: score.upper() for score in F_BETAS}}
 PROCESS = "Process (git)"
 
 # metric family -> {metric: one-line definition}, in the order of docs/Metrics.md
@@ -95,13 +95,8 @@ def _family(metric: str) -> str:
 class _Results:
     def __init__(self, general: Path):
         self.name = general.resolve().name
-        width = len(STATE_FIELDS)  # older result_states.json rows hold only the first five fields
         states = _read(general / "result_states.json") or {}
-        self.states = {
-            metric: {threshold: [*row, *[None] * (width - len(row))] for threshold, row in states[metric].items()}
-            for metric in sorted(states, key=_order)
-            if states[metric]
-        }
+        self.states = {metric: states[metric] for metric in sorted(states, key=_order) if states[metric]}
         first = next((row for rows in self.states.values() for row in rows.values()), None)
         self.total_vulns = first[F["total_vulns"]] if first else None
         self.total_methods = (_read(general / "methods_total.json") or {}).get("total_methods")
@@ -109,7 +104,7 @@ class _Results:
         self.best = {score: best for score in SCORES if (best := best_thresholds(self.states, score))}
         self.scores = list(self.best)
         self.ranking = {
-            score: sorted(best, key=lambda m, s=score: -self.row(m, s)[F[s]]) for score, best in self.best.items()
+            score: sorted(best, key=lambda m, s=score: -self.value(m, s)) for score, best in self.best.items()
         }
         self.selected = self.ranking[self.scores[0]][0] if self.scores else next(iter(self.states), None)
         self.table = {metric: f"t{i}" for i, metric in enumerate(self.states)}  # ids of the threshold tables
@@ -123,6 +118,9 @@ class _Results:
 
     def row(self, metric: str, score: str) -> list:
         return self.states[metric][self.best[score][metric]]
+
+    def value(self, metric: str, score: str) -> float:
+        return state_value(self.row(metric, score), score)
 
 
 # --- Formatting ----------------------------------------------------------------------------------------------------
@@ -255,18 +253,28 @@ def _facts(r: _Results) -> str:
     return f'<section id="facts"><div class="tiles">{tiles}</div>{note}{_takeaway(r)}</section>'
 
 
+def _weight(score: str) -> str:
+    """What the beta of an F-score means in practice."""
+    if score not in F_BETAS:
+        return ""
+    alarms = "one false alarm" if F_BETAS[score] == 1 else f"{F_BETAS[score] ** 2:,} false alarms"
+    return f'<p class="lead">{SCORE_NAMES[score]} weighs one missed vulnerability like {alarms}.</p>'
+
+
 def _ranking(r: _Results) -> str:
     if not r.scores:
         return ""
     variants = []
     for score in r.scores:
-        col, ranked = F[score], r.ranking[score]
-        top = r.row(ranked[0], score)[col] or 1
+        ranked = r.ranking[score]
+        top = r.value(ranked[0], score) or 1
         rows = []
         for rank, metric in enumerate(ranked, 1):
             row = r.row(metric, score)
-            value = row[col]
-            note = '<span class="muted">never beats random</span>' if score == "lift" and value <= 1 else ""
+            value = r.value(metric, score)
+            hint = "never beats random" if score == "lift" and value <= 1 else ""
+            hint = "flags everything" if score != "lift" and r.best[score][metric] == "0" else hint
+            note = f'<span class="muted">{hint}</span>' if hint else ""
             rows.append(
                 f'<tr data-pick="{_e(metric)}" tabindex="0"><td>{rank}</td>'
                 f'<td><span title="{_e(DEFINITION.get(metric, ""))}">{_e(metric)}</span>'
@@ -278,7 +286,7 @@ def _ranking(r: _Results) -> str:
                 f"{_pct(row[F['found_vulns']] / row[F['total_vulns']])}</span></td></tr>"
             )
         variants.append(
-            f'<div class="show{_on(score == r.scores[0])}" data-score="{score}">'
+            f'<div class="show{_on(score == r.scores[0])}" data-score="{score}">{_weight(score)}'
             '<div class="scroll"><table class="ranking"><thead><tr><th>#</th><th>Metric</th>'
             f"<th>Best {SCORE_NAMES[score]}</th><th>Threshold</th><th>Functions flagged</th>"
             f"<th>Vulnerabilities found</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div></div>"
@@ -384,11 +392,11 @@ def _detail(r: _Results) -> str:
 def _metric_pane(r: _Results, metric: str) -> str:
     rows = list(r.states[metric].items())
     values = {
-        "lift": [row[F["lift"]] for _, row in rows],
+        "lift": [state_value(row, "lift") for _, row in rows],
         "recall": [row[F["found_vulns"]] / row[F["total_vulns"]] for _, row in rows],
-        **{s: [row[F[s]] for _, row in rows] for s in ("f1", "f2", "f3")},
+        **{s: [state_value(row, s) for _, row in rows] for s in F_BETAS},
     }
-    titles = {"lift": f"{_e(metric)}: lift", "recall": "Vulnerabilities found", "f1": "F1", "f2": "F2", "f3": "F3"}
+    titles = {"lift": f"{_e(metric)}: lift", "recall": "Vulnerabilities found", **{s: SCORE_NAMES[s] for s in F_BETAS}}
     panels = [key for key in titles if any(v is not None for v in values[key])]
     width, left, right, top, panel_h, gap, bottom = 880, 76, 24, 8, 64, 34, 44
     height = top + len(panels) * (gap + panel_h) + bottom
@@ -435,7 +443,7 @@ def _metric_pane(r: _Results, metric: str) -> str:
             parts.append(f'<polyline class="sel" points="{run}"/>')
         if key in r.best and metric in r.best[key]:
             threshold = r.best[key][metric]
-            value = r.row(metric, key)[F[key]]
+            value = r.value(metric, key)
             x, y = sx(float(threshold)), sy(value)
             anchor, dx = ("end", -10) if x > left + 0.7 * plot_w else ("start", 10)
             parts.append(
@@ -453,16 +461,13 @@ def _metric_pane(r: _Results, metric: str) -> str:
 
 def _threshold_table(r: _Results, metric: str) -> str:
     rows = r.states[metric].values()
-    columns = [c for c in ("lift", "precision", "f1", "f2", "f3") if any(row[F[c]] is not None for row in rows)]
+    columns = [c for c in ("lift", "precision", *F_BETAS) if any(state_value(row, c) is not None for row in rows)]
     best = {s: r.best[s].get(metric) for s in r.scores}
     body = []
     for threshold, row in r.states[metric].items():
         cells = "".join(
-            f"<td>{'<b>' * (best.get(c) == threshold)}{_score(c, row[F[c]]) if c == 'lift' else _sig(row[F[c]], 3)}"
-            f"{'</b>' * (best.get(c) == threshold)}</td>"
-            if row[F[c]] is not None
-            else "<td>–</td>"
-            for c in columns
+            f"<td>{'<b>' * (best.get(c) == threshold)}{_score(c, value)}{'</b>' * (best.get(c) == threshold)}</td>"
+            for c, value in ((c, state_value(row, c)) for c in columns)
         )
         body.append(
             f"<tr><td>≥ {_e(threshold)}</td><td>{_int(row[F['total_methods']])} ({_pct(row[F['coverage']])})</td>"
@@ -485,7 +490,7 @@ def _overlap(r: _Results) -> str:
         content = (
             _heatmap(overlap, score) + (_combined(r, overlap, score) if r.vulnerable else "")
             if overlap and overlap.get("metrics")
-            else ""
+            else f'<p class="note">These results hold no overlap for {SCORE_NAMES[score]}.</p>'
         )
         variants.append(f'<div class="show{_on(score == r.scores[0])}" data-score="{score}">{content}</div>')
     return (

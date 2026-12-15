@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from modules import ROOT, read_json, write_json
-from modules.calculate_results import calculate_results
+from modules.calculate_results import SCORES, calculate_results
 from modules.report import _greedy, write_report
 
 ANALYSIS = Path(__file__).parent / "data" / "analysis"
@@ -33,17 +33,19 @@ def test_report_of_the_thesis_results(tmp_path):
         assert number in html
     best = max(read_json(THESIS / "with_system_makros" / "highest_lift.json").items(), key=lambda i: i[1]["lift"])
     assert f"<b>{best[0]} ≥ {best[1]['threshold']}</b>" in html
-    assert html.count('name="score"') == 4  # lift, F1, F2, F3
+    assert html.count('name="score"') == len(SCORES)
+    assert "F10 weighs one missed vulnerability like 100 false alarms." in html
+    assert html.count("These results hold no overlap for") == 4  # F5, F10, F20 and F50 are newer than these results
     assert all(f'id="{section}"' in html for section in ("ranking", "gains", "detail", "overlap", "cost"))
     assert 'class="combined"' not in html  # needs vulnerable_functions.json
 
 
-def test_report_of_older_results_with_lift_only(tmp_path):
+def test_report_of_older_results_with_short_rows(tmp_path):
     html = build(THESIS / "without_system_makros", tmp_path)
 
     assert_self_contained(html)
     assert "927" in html and "12,326,343" in html
-    assert 'name="score"' not in html and 'id="detail"' in html
+    assert html.count('name="score"') == len(SCORES) and 'id="detail"' in html  # the F-scores follow from the counts
     assert 'id="overlap"' not in html and 'id="cost"' not in html
 
 
