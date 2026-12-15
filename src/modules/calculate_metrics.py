@@ -55,6 +55,7 @@ PRODUCT_METRICS = {
 TARGET = "x86_64-unknown-linux-gnu"
 SOURCE_SUFFIXES = (".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh", ".hxx")
 _CXX_SUFFIXES = (".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx")
+_HEADER_SUFFIXES = (".h", ".hh", ".hpp", ".hxx", ".h++")
 _CXX_HINTS = (
     "template<",
     "namespace ",
@@ -119,7 +120,8 @@ def _is_cxx(path: str) -> bool:
 
 def parse_file(path: str, args: list[str], *, filter_system_macros: bool) -> TranslationUnit | None:
     """Parse one file leniently (errors do not stop the parse); None if libclang cannot parse it at all."""
-    flags = ["-std=c++17", "-x", "c++"] if _is_cxx(path) else ["-std=c11", "-x", "c"]
+    # gnu11 like the compilers' default: strict c11 hides POSIX names such as sigset_t from the system headers
+    flags = ["-std=c++17", "-x", "c++"] if _is_cxx(path) else ["-std=gnu11", "-x", "c"]
     flags += [*args, "-ferror-limit=0", "-Wno-unknown-attributes", "-Wno-pragma-once-outside-header"]
     if filter_system_macros:
         flags += ["-Xclang", "-detailed-preprocessing-record"]  # exposes the macro expansions to the filter
@@ -176,16 +178,20 @@ def _includes(path: str) -> set[tuple[bool, str]]:
 
 
 def include_resolver(instance_dir: Path, system_dirs: list[str], builtin_dir: str):
-    """Return resolve(path) -> (-I flags, includes found nowhere in the case) for the files of one case.
+    """Return resolve(path) -> (include flags, includes found nowhere in the case) for the files of one case.
 
     Include roots are derived for the file's own includes and, transitively, for those of the headers they lead to.
     Without the transitive part, a private header that includes a public one from another directory is not found,
     and clang drops every function whose signature uses one of its types.
+
+    Roots inside the image's /usr/include are searched last: they also match a project's own "types.h", and before
+    the system directories sys/ or linux/ would replace headers such as <time.h> and <unistd.h>.
     """
+    system_root = os.path.join(instance_dir, "include", "")
     headers = defaultdict(list)  # basename -> paths of all headers of the case
     for root, _dirs, files in os.walk(instance_dir):
         for name in files:
-            if name.endswith((".h", ".hpp")):
+            if name.endswith(_HEADER_SUFFIXES):
                 headers[name].append(os.path.join(root, name))
     includes_of = functools.cache(_includes)
 
@@ -209,7 +215,10 @@ def include_resolver(instance_dir: Path, system_dirs: list[str], builtin_dir: st
                 queue.extend(h for h in found if h not in seen)
                 seen.update(found)
         roots.difference_update(system_dirs)
-        return [arg for root in sorted(roots) for arg in ("-I", root)], sorted(missing)
+        flags = [
+            arg for root in sorted(roots) for arg in ("-idirafter" if root.startswith(system_root) else "-I", root)
+        ]
+        return flags, sorted(missing)
 
     return resolve
 
@@ -277,14 +286,16 @@ def run(instance_dir: Path, llvm_dir: Path, data_dir: Path, *, filter_system_mac
 
     include_dir = instance_dir / "include"  # /usr/include of the image
     system_dirs = [str(d) for d in (*sorted(include_dir.glob("*-linux-gnu")), include_dir) if d.is_dir()]
+    cxx_dirs = [str(d) for pattern in ("c++/*", "*-linux-gnu/c++/*") for d in sorted(include_dir.glob(pattern))]
     builtin_dir = resource_dir(llvm_dir)
-    resolve_includes = include_resolver(instance_dir, system_dirs, str(builtin_dir / "include"))
+    resolve_includes = include_resolver(instance_dir, [*cxx_dirs, *system_dirs], str(builtin_dir / "include"))
     base_args = [
         f"--target={TARGET}",
         "-resource-dir",
         str(builtin_dir),
         *(arg for d in system_dirs for arg in ("-isystem", d)),
     ]
+    cxx_args = [arg for d in cxx_dirs for arg in ("-isystem", d)]  # go first: <cstdlib> has #include_next <stdlib.h>
 
     files = source_files(instance_dir / case.rpartition("_")[0])
     histories, git_seconds = _process_metrics(files, Path(os.path.abspath(instance_dir)))
@@ -292,7 +303,8 @@ def run(instance_dir: Path, llvm_dir: Path, data_dir: Path, *, filter_system_mac
     for path in files:
         try:
             include_args, missing[path] = resolve_includes(path)
-            tu = parse_file(path, include_args + base_args, filter_system_macros=filter_system_macros)
+            args = include_args + (cxx_args if _is_cxx(path) else []) + base_args
+            tu = parse_file(path, args, filter_system_macros=filter_system_macros)
         except OSError as e:
             logging.error("Cannot read %s: %s", path, e)
             continue

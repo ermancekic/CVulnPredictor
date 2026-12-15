@@ -180,6 +180,34 @@ def test_repository_history_follows_renames_skips_merges_and_starts_copies_fresh
     assert "old.c" not in history
 
 
+def test_headers_are_found_like_in_the_build_of_the_image(llvm_dir, tmp_path):
+    case = tmp_path / "demo_1"
+    files = {
+        "include/time.h": "#ifndef __STRICT_ANSI__\ntypedef long time_t;\n#endif\n",  # as glibc does for POSIX names
+        "include/linux/time.h": "",  # must not replace <time.h>, although linux/ also holds a types.h
+        "include/linux/types.h": "",
+        "include/stdlib.h": "typedef long word;\n",
+        "include/c++/9/stdlib.h": "#error the C header is meant\n",
+        "include/c++/9/string": "#include <bits/config.h>\n#include_next <stdlib.h>\n"
+        "namespace std { struct string { config_size size; }; }\n",
+        "include/x86_64-linux-gnu/c++/9/bits/config.h": "typedef unsigned long config_size;\n",
+        "demo/types.h": "typedef unsigned char u8;\n",
+        "demo/stamp.c": '#include "types.h"\n#include <time.h>\nvoid stamp(time_t t, u8 *p) { *p = t; }\n',
+        "demo/api/demo/box.hh": "struct Box { int fill(std::string &s, word n); };\n",
+        "demo/src/box.cc": "#include <string>\n#include <demo/box.hh>\nint Box::fill(std::string &s, word n) {}\n",
+    }
+    for name, text in files.items():
+        (case / name).parent.mkdir(parents=True, exist_ok=True)
+        (case / name).write_text(text)
+
+    run(case, llvm_dir, tmp_path / "data")
+
+    functions = read_json(tmp_path / "data" / "metrics" / "demo_1.json.gz")
+    assert "stamp(time_t, u8 *)" in functions[str(case / "demo" / "stamp.c")]
+    assert "Box::fill(std::string &, word)" in functions[str(case / "demo" / "src" / "box.cc")]
+    assert not (tmp_path / "data" / "logs" / "missing_includes" / "demo_1.json").exists()
+
+
 def test_run_writes_metrics_timings_and_missing_includes(llvm_dir, tmp_path):
     case = tmp_path / "repositories" / "demo_1"  # <project>_<localID>
     (case / "demo" / "src").mkdir(parents=True)
