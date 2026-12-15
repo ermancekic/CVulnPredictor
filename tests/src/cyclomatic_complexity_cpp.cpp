@@ -28,3 +28,12 @@ void tryCatchWithIf(int a) {
     }
 }
 
+
+int rangeFor() {
+    int values[3] = {1, 2, 3};
+    int sum = 0;
+    for (int v : values) {
+        sum += v;
+    }
+    return sum;
+}

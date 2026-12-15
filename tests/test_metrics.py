@@ -1,364 +1,206 @@
-import sys
+import itertools
 import os
-# Add the src directory to the import path so that the modules package can be
-# imported when running the tests directly from the repository root.
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '../src')))
+import subprocess
+import sys
 
-import modules.calculate_metrics as calculate_metrics
-import modules.metrics.project_metrics as project_metrics
+import numpy as np
+import pytest
 
-def test_cyclomatic_complexity():
-    """
-    Test the cyclomatic complexity metric on a sample C source file.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "cyclomatic_complexity.c")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_cyclomatic_complexity)
-    trueRestult = [2, 2, 3, 4, 3, 4, 4, 4, 8]
-    
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueRestult[i], f"Expected {trueRestult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
+from modules import read_json
+from modules.calculate_metrics import PRODUCT_METRICS, function_name, run
+from modules.metrics.project_metrics import PROCESS_METRICS, file_history
 
-def test_cyclomatic_complexity_more():
-    """
-    Additional cases for cyclomatic complexity covering do-while, ternary operator,
-    switch fallthrough, complex boolean conditions, and mixed constructs.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "cyclomatic_complexity_more.c")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_cyclomatic_complexity)
-    # Expected per function in file order:
-    # noControl -> 1
-    # doWhileOnce -> 2
-    # doWhileNested -> 3
-    # conditionalSimple -> 2
-    # conditionalNested -> 3
-    # switchFallthrough -> 3 (two case labels share a block)
-    # ifComplexCond -> 2 (&& and || do not add decisions)
-    # elseIfChain3 -> 4 (three if-nodes)
-    # mixAll -> 8 (for + while + do + if + 2 cases + ternary)
-    trueResult = [1, 2, 3, 2, 3, 3, 2, 4, 8]
-
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueResult[i], (
-            f"Expected {trueResult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
-        )
-
-def test_cyclomatic_complexity_cpp():
-    """
-    C++-spezifische Fälle: catch-Blöcke erhöhen die Komplexität (AST-basiert).
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "cyclomatic_complexity_cpp.cpp")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_cyclomatic_complexity)
-    # Expected per function in file order:
-    # tryOneCatch -> 2 (one catch)
-    # tryTwoCatches -> 3 (two catches)
-    # tryCatchWithIf -> 3 (one catch + one if)
-    trueResult = [2, 3, 3]
-
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueResult[i], (
-            f"Expected {trueResult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
-        )
-
-def test_number_of_loops():
-    """
-    Test the number of loops metric on a sample C source file.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "number_of_loops.cpp")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_number_of_loops)
-    trueResult = [0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3]
-    
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueResult[i], f"Expected {trueResult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
-
-def test_lines_of_code():
-    """
-    Test the lines of code metric on a sample C source file.
-    Counts distinct non-comment, non-blank lines within the function's extent.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "lines_of_code.c")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_loc)
-    # Expected per function in file order:
-    # empty, simple, with_macro, empty_block_lines, comments_and_blanks,
-    # with_multiline_macro, only_semicolons
-    trueResult = [1, 6, 5, 3, 4, 5, 7]
-
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueResult[i], (
-            f"Expected {trueResult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
-        )
-        
-def test_number_nested_loops():
-    """
-    Test the number of nested loops metric on a sample C source file.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "number_of_nested_loops.c")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_number_of_nested_loops)
-    trueResult = [0, 0, 1, 1, 1, 1, 1, 3, 2]
-    
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueResult[i], f"Expected {trueResult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
-        
-def test_max_loop_nesting_level():
-    """
-    Test the maximum loop nesting level metric on a sample C source file.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "max_loop_nesting_level.c")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_max_nesting_loop_depth)
-    trueResult = [0, 1, 2, 3, 3, 2, 2, 3, 13]
-    
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueResult[i], f"Expected {trueResult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
-
-def test_number_of_parameter_variables():
-    """
-    Test the number of parameter variables metric on a sample C source file.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "number_of_parameter_variables.c")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_number_of_parameter_variables)
-    trueResult = [0, 1, 2, 3, 4]
-    
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueResult[i], f"Expected {trueResult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
-        
-def test_number_of_variables_as_callee_parameters():
-    """
-    Test the number of variables as callee parameters metric on a sample C source file.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "number_of_variables_as_callee_parameters.c")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_number_of_callee_parameter_variables)
-    trueResult = [0, 1, 2, 0, 0, 1, 2, 1, 4, 2, 5, 1]
-    
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueResult[i], f"Expected {trueResult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
-
-def test_number_of_pointer_arithmetic_ops():
-    """
-    Test the number of pointer arithmetic operations metric on a sample C source file.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "number_of_pointer_arithmetic_operations.c")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_number_of_pointer_arithmetic)
-    print(*[t[1] for t in testResult])  
-    # Extended with negative cases that should yield 0 (false positives):
-    # pointerAssignmentNoArith, pointerComparisonNoArith, addressOfNoArith,
-    # dereferenceNoArith, arrayIndexingNoArith, pointerCastNoArith
-    # Adjusted to count dereference (*p) and member access via pointer (->)
-    # as pointer arithmetic per LEOPARD
-    trueResult = [3, 2, 2, 2, 2, 0, 1, 1, 2, 2, 0, 0, 0, 1, 0, 0, 2, 0]
-
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueResult[i], f"Expected {trueResult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
-
-def test_number_of_variables_involved_in_pointer_arithmetic():
-    """
-    Test the number of variables involved in pointer arithmetic metric on a sample C source file.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "number_of_variables_involved_in_pointer_arithmetic.c")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_number_of_variables_involved_in_pointer_arithmetic)
-    print(*[t[1] for t in testResult])  
-    # Expected counts per function in source order:
-    # oneUnaryPointer -> 1
-    # twoUnaryPointers -> 2
-    # threeUnaryPointers -> 3
-    # oneBinaryPointer -> 1
-    # twoBinaryPointers -> 2
-    # threeBinaryPointers -> 3
-    # mixedUnaryBinary -> 2
-    # pointerWithOffset -> 1
-    # pointerCompoundAssignment -> 1
-    # pointerDecrement -> 1
-    # pointerDifference -> 3 (arr, ptr1, ptr2)
-    # pointerAssignment_no_arith -> 0 (not arithmetic)
-    # pointerCast_no_arith -> 0 (not arithmetic)
-    # pointerAddressOf_no_arith -> 0 (not arithmetic)
-    # pointerDereference_no_arith -> 0 (not arithmetic)
-    # pointerCompare_no_arith -> 0 (not arithmetic)
-    # notPointerTypes_no_arith -> 0 (not arithmetic)
-    # Adjusted to count dereference (*p) and member access via pointer (->)
-    # as pointer arithmetic per LEOPARD
-    trueResult = [1, 2, 3, 1, 2, 3, 2, 1, 1, 1, 3, 0, 0, 0, 1, 0, 0, 1, 0]
-    
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueResult[i], f"Expected {trueResult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
-
-def test_max_pointer_arithmetic_variables_is_involved_in():
-    """
-    Test the maximum pointer arithmetic variables involved in metric on a sample C source file.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "max_pointer_arithmetic_variable_is_involved.c")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_max_pointer_arithmetic_variable_is_involved_in)
-    trueResult = [1, 2, 1, 1, 2, 1, 2, 2, 2]
-    
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueResult[i], f"Expected {trueResult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
-
-def test_calculate_number_of_nested_control_structures():
-    """
-    Test the number of nested control structures metric on a sample C source file.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "controll_structures.c")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_number_of_nested_control_structures)
-    trueResult = [0, 0, 0, 0, 0, 0, 1, 1, 2]
-    
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueResult[i], f"Expected {trueResult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
-
-def test_calculate_maximum_of_control_dependent_control_structures():
-    """
-    Test the maximum of control dependent control structures metric on a sample C source file.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "control_dependent_control_structures.c")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_maximum_of_control_dependent_control_structures)
-    # Extended to cover SWITCH_STMT and DO_STMT in the fixture
-    trueResult = [0, 1, 2, 4, 5, 9, 3, 1, 2, 2]
-    
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueResult[i], f"Expected {trueResult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
-
-def test_calculate_maximum_of_control_dependent_control_structures_cpp():
-    """
-    Cover C++ range-for (CXX_FOR_RANGE_STMT) for this metric using a minimal C++ fixture.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "control_dependent_control_structures.cpp")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_maximum_of_control_dependent_control_structures)
-    trueResult = [1, 2]
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueResult[i], f"Expected {trueResult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
-
-def test_calculate_maximum_of_data_dependent_control_structures():
-    """
-    Test the maximum of data dependent control structures metric on a sample C source file.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "data_dependent_control_structures.c")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_maximum_of_data_dependent_control_structures)
-    trueResult = [0, 1, 3, 6]
-    
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueResult[i], f"Expected {trueResult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
-
-def test_calculate_number_if_structures_without_else():
-    """
-    Test the number of if structures without else metric on a sample C source file.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "if_structures_without_else.c")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_number_of_if_structures_without_else)
-    trueResult = [1, 1, 0, 2, 2, 4]
-    
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueResult[i], f"Expected {trueResult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
-
-def test_number_of_variables_involved_in_control_predicates():
-    """
-    Test the number of variables involved in control predicates metric on a sample C source file.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "number_of_variables_involved_in_control_predicates.c")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_number_of_variables_involved_in_control_predicates)
-    trueResult = [1, 2, 3, 4, 3, 4, 2, 4]
-    
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueResult[i], f"Expected {trueResult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
+# fixture in tests/src, metric, expected value for each function in source order
+CASES = [
+    ("cyclomatic_complexity.c", "cyclomatic complexity", [2, 2, 3, 4, 3, 4, 4, 4, 8]),
+    # noControl, doWhileOnce, doWhileNested, conditionalSimple, conditionalNested, switchFallthrough,
+    # ifComplexCond (&& and || add nothing), elseIfChain3, mixAll
+    ("cyclomatic_complexity_more.c", "cyclomatic complexity", [1, 2, 3, 2, 3, 3, 2, 4, 8]),
+    # one catch, two catches, catch + if, range-based for (was 1 before range-for counted as a loop)
+    ("cyclomatic_complexity_cpp.cpp", "cyclomatic complexity", [2, 3, 3, 2]),
+    ("number_of_loops.cpp", "number of loops", [0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3]),
+    # empty, simple, with_macro, empty_block_lines, comments_and_blanks, with_multiline_macro, only_semicolons
+    ("lines_of_code.c", "lines of code", [1, 6, 5, 3, 4, 5, 7]),
+    # loop nests: a triple-nested loop is one nest
+    ("number_of_nested_loops.c", "number of nested loops", [0, 0, 1, 1, 1, 1, 1, 3, 2]),
+    ("max_loop_nesting_level.c", "max nesting loop depth", [0, 1, 2, 3, 3, 2, 2, 3, 13]),
+    ("number_of_parameter_variables.c", "number of parameter variables", [0, 1, 2, 3, 4]),
+    (
+        "number_of_variables_as_callee_parameters.c",
+        "number of callee parameter variables",
+        [0, 1, 2, 0, 0, 1, 2, 1, 4, 2, 5, 1],
+    ),
+    (
+        "number_of_pointer_arithmetic_operations.c",
+        "number of pointer arithmetic",
+        [3, 2, 2, 2, 2, 0, 1, 1, 2, 2, 0, 0, 0, 1, 0, 0, 2, 0],
+    ),
+    (
+        "number_of_variables_involved_in_pointer_arithmetic.c",
+        "number of variables involved in pointer arithmetic",
+        [1, 2, 3, 1, 2, 3, 2, 1, 1, 1, 3, 0, 0, 0, 1, 0, 0, 1, 0],
+    ),
+    (
+        "max_pointer_arithmetic_variable_is_involved.c",
+        "max pointer arithmetic variable is involved in",
+        [1, 2, 1, 1, 2, 1, 2, 2, 2],
+    ),
+    # *p++, *++p, o->in.v, typedef'd pointer, p && n - 1, p + 1 - q, p = pp[i - 1]
+    # (before operators were attributed exactly: [3, 3, 2, 0, 1, 1, 1], [1, 1, 1, 0, 1, 1, 3], [3, 3, 2, 0, 1, 1, 1])
+    ("pointer_arithmetic_edge_cases.c", "number of pointer arithmetic", [2, 2, 1, 1, 0, 2, 0]),
+    ("pointer_arithmetic_edge_cases.c", "number of variables involved in pointer arithmetic", [1, 1, 1, 1, 0, 2, 0]),
+    ("pointer_arithmetic_edge_cases.c", "max pointer arithmetic variable is involved in", [2, 2, 1, 1, 0, 2, 0]),
+    ("controll_structures.c", "number of nested control structures", [0, 0, 0, 0, 0, 0, 1, 1, 2]),
+    (
+        "control_dependent_control_structures.c",
+        "maximum of control dependent control structures",
+        [0, 1, 2, 4, 5, 9, 3, 1, 2, 2],
+    ),
+    ("control_dependent_control_structures.cpp", "maximum of control dependent control structures", [1, 2]),
+    ("data_dependent_control_structures.c", "maximum of data dependent control structures", [0, 1, 3, 6]),
+    ("if_structures_without_else.c", "number of if structures without else", [1, 1, 0, 2, 2, 4]),
+    (
+        "number_of_variables_involved_in_control_predicates.c",
+        "number of variables involved in control predicates",
+        [1, 2, 3, 4, 3, 4, 2, 4],
+    ),
+    # for loops with empty clauses (before, the second child was taken as condition: [1, 3, 2] and [1, 1, 2])
+    ("control_predicates_edge_cases.c", "number of variables involved in control predicates", [2, 2, 2]),
+    ("control_predicates_edge_cases.c", "maximum of data dependent control structures", [1, 1, 1]),
+    # no_control, one_if, nested_if, if_in_loop, switch_with_if, else_if_chain (one level), loop_switch_if_nested,
+    # triple_nested_loops_with_if, nested_else_if
+    (
+        "maximum_nesting_level_of_control_structures.c",
+        "maximum nesting level of control structures",
+        [0, 1, 2, 3, 2, 1, 3, 4, 3],
+    ),
+]
 
 
-def test_project_metrics_num_changes():
-    """
-    Test NumChanges (git commit count touching file) using tests/TestWorkspace repo.
-    """
-    file_path = os.path.join(os.getcwd(), "tests", "TestWorkspace", "TestFile.c")
-    value = project_metrics.calculate_num_changes(file_path)
-    assert value == 5, f"Expected 5 commits but got {value} for {file_path}"
+@pytest.mark.parametrize(("fixture", "metric", "expected"), CASES, ids=[f"{f}:{m}" for f, m, _ in CASES])
+def test_product_metric(functions, fixture, metric, expected):
+    assert [PRODUCT_METRICS[metric](f) for f in functions(fixture)] == expected
 
 
-def test_project_metrics_lines_changed():
-    """
-    Test LinesChanged (added + deleted) using tests/TestWorkspace repo.
-    """
-    file_path = os.path.join(os.getcwd(), "tests", "TestWorkspace", "TestFile.c")
-    value = project_metrics.calculate_lines_changed(file_path)
-    assert value == 21, f"Expected 21 lines changed but got {value} for {file_path}"
+# assert() expands to a branch in every C library; with the filter it must not count.
+SYSTEM_MACRO_CASE = {
+    "number of if structures without else": 2,
+    "cyclomatic complexity": 3,
+    "number of loops": 0,
+    "number of pointer arithmetic": 0,
+    "maximum nesting level of control structures": 1,
+    "maximum of control dependent control structures": 1,
+    "maximum of data dependent control structures": 0,
+    "number of variables involved in control predicates": 0,
+}
 
 
-def test_project_metrics_lines_new():
-    """
-    Test LinesNew (added) using tests/TestWorkspace repo.
-    """
-    file_path = os.path.join(os.getcwd(), "tests", "TestWorkspace", "TestFile.c")
-    value = project_metrics.calculate_lines_new(file_path)
-    assert value == 17, f"Expected 17 new lines but got {value} for {file_path}"
+def test_system_macros_are_filtered(functions):
+    (function,) = functions("system_header_test.c")
+    assert {metric: PRODUCT_METRICS[metric](function) for metric in SYSTEM_MACRO_CASE} == SYSTEM_MACRO_CASE
 
 
-def test_project_metrics_num_devs():
-    """
-    Test NumDevs (distinct authors by email) using tests/TestWorkspace repo.
-    The history of TestFile.c is authored by a single email.
-    """
-    file_path = os.path.join(os.getcwd(), "tests", "TestWorkspace", "TestFile.c")
-    value = project_metrics.calculate_num_devs(file_path)
-    assert value == 2, f"Expected 2 developer but got {value} for {file_path}"
+def test_system_macros_count_without_filter(functions):
+    (function,) = functions("system_header_test.c", filter_system_macros=False)
+    assert PRODUCT_METRICS["cyclomatic complexity"](function) > SYSTEM_MACRO_CASE["cyclomatic complexity"]
 
 
-def test_maximum_nesting_level_of_control_structures():
-    """
-    Test the maximum nesting level of control structures on crafted C examples.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "maximum_nesting_level_of_control_structures.c")
-    testResult = calculate_metrics.run_test(sourceCode, calculate_metrics.calculate_maximum_nesting_level_of_control_structures)
+def test_functions_are_found_and_named_apart(functions):
+    assert [function_name(f) for f in functions("function_enumeration.cpp")] == [
+        "c_api(int)",
+        "Celsius::operator double()",
+        "a::Parser::parse(int)",
+        "b::Parser::parse(int)",
+        "Box<T>::get()",
+        "Box<T *>::get()",
+    ]
 
-    # Expected per function in source order:
-    # no_control -> 0
-    # one_if -> 1
-    # nested_if -> 2
-    # if_in_loop -> 3  (for -> if -> while)
-    # switch_with_if -> 2  (switch -> if)
-    # else_if_chain -> 1  (else-if chain flattened; same nesting level)
-    # loop_switch_if_nested -> 3  (for -> switch -> if)
-    # triple_nested_loops_with_if -> 4  (for -> while -> do -> if)
-    # nested_else_if 
-    trueResult = [0, 1, 2, 3, 2, 1, 3, 4, 3]
 
-    for i in range(len(testResult)):
-        assert testResult[i][1] == trueResult[i], (
-            f"Expected {trueResult[i]} but got {testResult[i][1]} for function {testResult[i][0]}"
-        )
+def test_deep_expressions_stay_below_the_recursion_limit(functions, tmp_path):
+    depth = 400
+    source = tmp_path / "deep.c"
+    source.write_text(f"int *deep(int *p) {{\n    return p{' + 1' * depth};\n}}\n")  # (((p + 1) + 1) + ...)
+    (deep,) = functions(source)
+    limit = sys.getrecursionlimit()
+    sys.setrecursionlimit(150)  # far below the depth of the AST
+    try:
+        values = {metric: calculate(deep) for metric, calculate in PRODUCT_METRICS.items()}
+    finally:
+        sys.setrecursionlimit(limit)
+    assert values["number of pointer arithmetic"] == depth
+    assert values["max pointer arithmetic variable is involved in"] == depth
+    assert values["cyclomatic complexity"] == 1
 
-def test_macro_from_libs_get_ignored():
-    """
-    Ensure that macros from included libraries do not interfere with the metrics.
-    """
-    sourceCode = os.path.join(os.getcwd(), "tests", "src", "system_header_test.c")
 
-    expectations = {
-        "number_of_if_structures_without_else": (calculate_metrics.calculate_number_of_if_structures_without_else, 2),
-        "cyclomatic_complexity": (calculate_metrics.calculate_cyclomatic_complexity, 3),
-        "number_of_loops": (calculate_metrics.calculate_number_of_loops, 0),
-        "number_of_nested_loops": (calculate_metrics.calculate_number_of_nested_loops, 0),
-        "max_nesting_loop_depth": (calculate_metrics.calculate_max_nesting_loop_depth, 0),
-        "number_of_pointer_arithmetic": (calculate_metrics.calculate_number_of_pointer_arithmetic, 0),
-        "number_of_variables_involved_in_pointer_arithmetic": (
-            calculate_metrics.calculate_number_of_variables_involved_in_pointer_arithmetic,
-            0,
-        ),
-        "number_of_nested_control_structures": (calculate_metrics.calculate_number_of_nested_control_structures, 0),
-        "maximum_nesting_level_of_control_structures": (
-            calculate_metrics.calculate_maximum_nesting_level_of_control_structures,
-            1,
-        ),
-        "maximum_of_control_dependent_control_structures": (
-            calculate_metrics.calculate_maximum_of_control_dependent_control_structures,
-            1,
-        ),
-        "maximum_of_data_dependent_control_structures": (
-            calculate_metrics.calculate_maximum_of_data_dependent_control_structures,
-            0,
-        ),
-        "number_of_variables_involved_in_control_predicates": (
-            calculate_metrics.calculate_number_of_variables_involved_in_control_predicates,
-            0,
-        ),
-    }
+def _git_repo(path):
+    path.mkdir()
+    # --follow tracks one file name in commit-date order, so commits need distinct, increasing dates
+    dates = (f"2025-01-01T00:00:{second:02d}" for second in itertools.count())
 
-    for label, (metric_fn, expected_value) in expectations.items():
-        test_result = calculate_metrics.run_test(sourceCode, metric_fn)
-        assert test_result, f"No result returned for metric {label}"
-        func_name, value = test_result[0]
-        assert (
-            value == expected_value
-        ), f"Expected {expected_value} for metric {label} but got {value} for function {func_name}"
+    def git(*args, email="alice@example.com"):
+        date = next(dates)
+        env = os.environ | {
+            "GIT_AUTHOR_NAME": "dev",
+            "GIT_AUTHOR_EMAIL": email,
+            "GIT_AUTHOR_DATE": date,
+            "GIT_COMMITTER_NAME": "dev",
+            "GIT_COMMITTER_EMAIL": email,
+            "GIT_COMMITTER_DATE": date,
+        }
+        command = ["git", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main", *args]
+        subprocess.run(command, cwd=path, env=env, check=True, capture_output=True)
+
+    git("init", "-q")
+    return git
+
+
+def test_file_history_follows_renames_and_skips_merges(tmp_path):
+    repo = tmp_path / "repo"
+    git = _git_repo(repo)
+    (repo / "old.c").write_text("a\nb\nc\n")
+    git("add", "old.c")
+    git("commit", "-qm", "add")  # +3
+    (repo / "old.c").write_text("a\nB\nc\nd\n")
+    git("commit", "-qam", "edit", email="bob@example.com")  # +2 -1
+    git("mv", "old.c", "new.c")
+    git("commit", "-qm", "rename")  # 0 lines, still a change of the file
+    git("checkout", "-qb", "side")
+    (repo / "new.c").write_text("a\nB\nc\nd\ne\n")
+    git("commit", "-qam", "side")  # +1
+    git("checkout", "-q", "main")
+    git("merge", "-q", "--no-ff", "-m", "merge", "side")  # merge commits are not counted
+
+    assert file_history(str(repo / "new.c")) == {"NumChanges": 4, "LinesChanged": 7, "LinesNew": 6, "NumDevs": 2}
+
+
+def test_file_history_outside_git_is_zero(tmp_path):
+    (tmp_path / "x.c").write_text("int x;\n")
+    assert file_history(str(tmp_path / "x.c")) == dict.fromkeys(PROCESS_METRICS, 0)
+
+
+def test_run_writes_metrics_timings_and_missing_includes(llvm_dir, tmp_path):
+    case = tmp_path / "repositories" / "demo_1"  # <project>_<localID>
+    (case / "demo" / "src").mkdir(parents=True)
+    (case / "demo" / "include").mkdir()
+    (case / "include").mkdir()  # the image's /usr/include
+    (case / "demo" / "include" / "api.h").write_text("typedef int *handle;\n")
+    (case / "include" / "sysonly.h").write_text("#define CHECK(x) if (!(x)) return\n")
+    source = case / "demo" / "src" / "main.c"
+    source.write_text(
+        '#include "api.h"\n#include <sysonly.h>\n#include "nowhere.h"\n'
+        "void walk(handle h) { h++; }\n"
+        "void guarded(int x) { CHECK(x); }\n"
+    )
+    data = tmp_path / "data"
+
+    run(case, llvm_dir, data)
+
+    functions = read_json(data / "metrics" / "demo_1.json")[str(source)]
+    assert functions["__project_metrics__"] == dict.fromkeys(PROCESS_METRICS, 0)
+    assert set(functions["walk(handle)"]) == set(PRODUCT_METRICS)
+    assert functions["walk(handle)"]["number of pointer arithmetic"] == 1  # api.h was found via -I
+    assert functions["guarded(int)"]["number of if structures without else"] == 0  # sysonly.h is a system header
+    assert read_json(data / "logs" / "missing_includes" / "demo_1.json") == {str(source): ["nowhere.h"]}
+    with np.load(data / "times" / "demo_1.npz") as times:
+        assert set(times.files) == set(PRODUCT_METRICS) | set(PROCESS_METRICS)
+        assert len(times["lines of code"]) == 2

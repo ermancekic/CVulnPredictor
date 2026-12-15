@@ -56,7 +56,7 @@ void twoVariablesSeparateIfs(int x, int y) {
     }
 }
 
-void fourVariablesSeparateIfs(int x, int y, int z, int w) {
+void fourVariablesTwoNestedIfs(int x, int y, int z, int w) {
     if (x > 0) {
         if (y > 0) {
 
