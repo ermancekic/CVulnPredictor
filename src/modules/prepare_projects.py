@@ -2,12 +2,13 @@
 
 import logging
 import platform
+import re
 import subprocess
 import tarfile
 from pathlib import Path
 
-# v3.0.0 extends the dataset from 5,031 to 6,138 cases; the thesis results are based on v2.0.0.
-ARVO_DB_URL = "https://github.com/n132/ARVO-Meta/releases/download/v2.0.0/arvo.db"
+# Always the newest ARVO-Meta release (the thesis used v2.0.0); delete arvo.db to pick up a newer one.
+ARVO_DB_URL = "https://github.com/n132/ARVO-Meta/releases/latest/download/arvo.db"
 
 # Newest LLVM release with official Linux and macOS builds. The libclang Python bindings in src/clang/
 # are vendored from the same tag and must be replaced together with this version.
@@ -26,11 +27,13 @@ def _download(url: str, target: Path) -> None:
 
 
 def get_arvo_table(db_path: Path) -> None:
-    """Download arvo.db (ARVO-Meta) to `db_path` unless it already exists."""
+    """Download the newest arvo.db (ARVO-Meta) to `db_path` unless it already exists."""
     if db_path.is_file() and db_path.stat().st_size > 0:
         logging.info("%s already exists, skipping download", db_path)
         return
-    logging.info("Downloading %s", ARVO_DB_URL)
+    headers = subprocess.run(["curl", "-fsSI", ARVO_DB_URL], capture_output=True, text=True).stdout
+    release = re.search(r"/releases/download/([^/]+)/", headers)
+    logging.info("Downloading arvo.db %s", release[1] if release else "(newest release)")
     _download(ARVO_DB_URL, db_path)
 
 
