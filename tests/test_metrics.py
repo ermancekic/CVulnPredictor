@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from modules import read_json
-from modules.calculate_metrics import PRODUCT_METRICS, function_name, run
+from modules.calculate_metrics import PRODUCT_METRICS, function_name, iter_functions, parse_file, run
 from modules.metrics.project_metrics import PROCESS_METRICS, repository_history
 
 # fixture in tests/src, metric, expected value for each function in source order
@@ -83,6 +83,20 @@ CASES = [
     ("condition_declarations.cpp", "number of if structures without else", [1, 1, 1, 0]),
     ("condition_declarations.cpp", "maximum nesting level of control structures", [1, 2, 1, 1]),
     ("condition_declarations.cpp", "number of variables involved in control predicates", [1, 1, 1, 3]),
+    # array_accesses, memory_calls, local_variables, casts, integer_arithmetic
+    ("memory_metrics.cpp", "number of array accesses", [4, 0, 0, 0, 0]),
+    ("memory_metrics.cpp", "number of memory function calls", [0, 6, 0, 0, 0]),
+    ("memory_metrics.cpp", "number of local arrays", [0, 0, 3, 0, 0]),
+    ("memory_metrics.cpp", "number of uninitialized variables", [0, 0, 6, 0, 0]),
+    ("memory_metrics.cpp", "number of casts", [0, 2, 0, 4, 0]),
+    ("memory_metrics.cpp", "number of integer arithmetic", [2, 0, 0, 0, 6]),
+    ("memory_metrics.cpp", "number of called functions", [1, 5, 1, 0, 0]),
+    ("cognitive_complexity.cpp", "cognitive complexity", [7, 1, 7, 7, 2, 5]),
+    ("cognitive_complexity.cpp", "number of called functions", [0, 0, 0, 0, 1, 2]),
+    # j, total and i have values; the variable of catch (int e) is set by the exception
+    ("cognitive_complexity.cpp", "number of uninitialized variables", [0, 0, 0, 0, 0, 0]),
+    # 4 * log2(4) for "void name ( {", 12 * log2(10) for the second function, ...
+    ("number_of_parameter_variables.c", "halstead volume", [8, 40, 59, 79, 100]),
 ]
 
 
@@ -101,6 +115,9 @@ SYSTEM_MACRO_CASE = {
     "maximum of control dependent control structures": 1,
     "maximum of data dependent control structures": 0,
     "number of variables involved in control predicates": 0,
+    "cognitive complexity": 2,
+    "number of called functions": 0,
+    "number of casts": 0,
 }
 
 
@@ -112,6 +129,21 @@ def test_system_macros_are_filtered(functions):
 def test_system_macros_count_without_filter(functions):
     (function,) = functions("system_header_test.c", filter_system_macros=False)
     assert PRODUCT_METRICS["cyclomatic complexity"](function) > SYSTEM_MACRO_CASE["cyclomatic complexity"]
+    casts = PRODUCT_METRICS["number of casts"]
+    assert casts(functions("system_macro_conditions.c")[0]) == 0
+    assert casts(functions("system_macro_conditions.c", filter_system_macros=False)[0]) == 1  # NULL is ((void *)0)
+
+
+def test_logical_operators_count_when_their_operands_are_hidden(clang_args, tmp_path):
+    (tmp_path / "system").mkdir()
+    (tmp_path / "system" / "text.h").write_text("struct Text { bool operator==(const Text &) const; };\n")
+    source = tmp_path / "same.cpp"  # the filter hides a == b, because it refers to a system header
+    source.write_text(
+        "#include <text.h>\nbool same(Text a, Text b, bool c) { return a == b && b == a && c || a == b; }\n"
+    )
+    args = [*clang_args, "-isystem", str(tmp_path / "system")]
+    (same,) = iter_functions(parse_file(str(source), args, filter_system_macros=True), str(source))
+    assert PRODUCT_METRICS["cognitive complexity"](same) == 2
 
 
 def test_functions_are_found_and_named_apart(functions):
@@ -146,8 +178,8 @@ def _git_repo(path):
     # --follow tracks one file name in commit-date order, so commits need distinct, increasing dates
     dates = (f"2025-01-01T00:00:{second:02d}" for second in itertools.count())
 
-    def git(*args, email="alice@example.com"):
-        date = next(dates)
+    def git(*args, email="alice@example.com", date=None):
+        date = date or next(dates)
         env = os.environ | {
             "GIT_AUTHOR_NAME": "dev",
             "GIT_AUTHOR_EMAIL": email,
@@ -161,6 +193,10 @@ def _git_repo(path):
 
     git("init", "-q")
     return git
+
+
+def _shin(history):
+    return {metric: history[metric] for metric in ("NumChanges", "LinesChanged", "LinesNew", "NumDevs")}
 
 
 def test_repository_history_follows_renames_skips_merges_and_starts_copies_fresh(tmp_path):
@@ -184,8 +220,8 @@ def test_repository_history_follows_renames_skips_merges_and_starts_copies_fresh
 
     history = repository_history(str(repo))
 
-    assert history["new.c"] == {"NumChanges": 4, "LinesChanged": 7, "LinesNew": 6, "NumDevs": 2}
-    assert history["copy.c"] == {"NumChanges": 1, "LinesChanged": 5, "LinesNew": 5, "NumDevs": 1}
+    assert _shin(history["new.c"]) == {"NumChanges": 4, "LinesChanged": 7, "LinesNew": 6, "NumDevs": 2}
+    assert _shin(history["copy.c"]) == {"NumChanges": 1, "LinesChanged": 5, "LinesNew": 5, "NumDevs": 1}
     assert "old.c" not in history
 
 
@@ -203,9 +239,36 @@ def test_renamed_file_does_not_inherit_the_history_of_a_deleted_file(tmp_path):
     git("mv", "a.c", "b.c")
     git("commit", "-qm", "a becomes b")
 
-    assert repository_history(str(repo)) == {
-        "b.c": {"NumChanges": 2, "LinesChanged": 3, "LinesNew": 3, "NumDevs": 1}  # add a, a becomes b
+    history = repository_history(str(repo))
+
+    assert list(history) == ["b.c"]
+    assert _shin(history["b.c"]) == {"NumChanges": 2, "LinesChanged": 3, "LinesNew": 3, "NumDevs": 1}  # add a, rename
+
+
+def test_fixes_recent_changes_and_minor_developers(tmp_path):
+    repo = tmp_path / "repo"
+    git = _git_repo(repo)
+    subjects = {
+        0: "Fix heap-buffer-overflow in the parser",
+        1: "ossfuzz 1234: avoid a use-after-free",
+        2: "CVE-2024-1: check the length",
+        3: "Add a test fixture and a prefix",  # neither "fixture" nor "prefix" is a fix
+        4: "control \x01 characters \x1f in a subject",
     }
+    for i in range(22):
+        (repo / "a.c").write_text(f"{i}\n")
+        git("add", "a.c")
+        git(
+            *("commit", "-qm", subjects.get(i, "work")),
+            email="bob@example.com" if i == 5 else "alice@example.com",  # 1 of 22 commits, less than 5%
+            date=f"202{3 if i < 10 else 5}-01-01T00:01:{i:02d}",
+        )
+
+    history = repository_history(str(repo))["a.c"]
+
+    assert history["NumFixes"] == 3
+    assert history["NumRecentChanges"] == 12
+    assert (history["NumDevs"], history["NumMinorDevs"]) == (2, 1)
 
 
 def test_headers_are_found_like_in_the_build_of_the_image(llvm_dir, tmp_path):

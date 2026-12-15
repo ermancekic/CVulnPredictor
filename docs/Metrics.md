@@ -1,7 +1,8 @@
 # Metrics
 
 Product metrics are computed per function on the libclang AST (`src/modules/metrics/leopard_metrics.py`,
-`improving_fuzzing_metrics.py`), process metrics per file from git (`project_metrics.py`). Control statements are
+`improving_fuzzing_metrics.py`, `memory_metrics.py`, `complexity_metrics.py`), process metrics per file from git
+(`project_metrics.py`). Control statements are
 `if`, `for`, `while`, `do`, C++ range-based `for` and `switch`; loops are all of them except `if` and `switch`.
 
 ## Size and complexity
@@ -9,6 +10,11 @@ Product metrics are computed per function on the libclang AST (`src/modules/metr
 - **Lines of code**: distinct non-blank, non-comment lines of the function in its own file.
 - **Cyclomatic complexity**: 1 + decision points (`if`, loops, `case` labels, `?:`, C++ `catch`). `&&` and `||`
   do not count.
+- **Cognitive complexity** (Campbell, SonarSource 2018): how hard the control flow is to follow. `if`, `?:`, `switch`,
+  loops and `catch` count 1 plus their nesting depth; `else`, `else if`, `goto`, each run of equal logical operators
+  and direct recursion count 1.
+- **Halstead volume**: N · log₂ n for the N operators and operands of the function, n of them distinct. A pair of
+  brackets is one operator.
 
 ## Loop structures (LEOPARD C)
 
@@ -22,6 +28,7 @@ Product metrics are computed per function on the libclang AST (`src/modules/metr
 - **Number of parameter variables**: declared parameters.
 - **Number of callee parameter variables**: distinct variables (locals, parameters, fields) referenced in the
   arguments of calls.
+- **Number of called functions**: distinct functions called (fan-out), without constructors. Not part of LEOPARD.
 
 ## Pointers (LEOPARD V)
 
@@ -32,6 +39,19 @@ dereferencing (`*p`) and member access through a pointer (`p->m`). Typedef'd poi
 - **Number of variables involved in pointer arithmetic**: distinct variables (locals, parameters) referenced in the
   pointer operands of these operations.
 - **Max pointer arithmetic a variable is involved in**: the highest number of such references to one variable.
+
+## Memory safety
+
+Constructs behind the crash types of ARVO: about half of its crashes are buffer overflows, a fifth are uses of
+uninitialized values and a tenth are use-after-free or invalid frees.
+
+- **Number of array accesses**: `a[i]`, including `operator[]` of C++ containers.
+- **Number of memory function calls**: calls that allocate, free, copy or fill memory, recognised by the end of their
+  name (`malloc`, `free`, `memcpy`, `strcpy`, `snprintf`, ... and wrappers such as `png_free`), `new` and `delete`.
+- **Number of local arrays**: arrays on the stack.
+- **Number of uninitialized variables**: local variables declared without a value.
+- **Number of casts**: explicit casts, except to `void`.
+- **Number of integer arithmetic**: `+ - * / % << >>` and their assignments on integers.
 
 ## Control structures (LEOPARD V)
 
@@ -56,12 +76,16 @@ The predicate of a control statement is the condition of `if`, `while`, `switch`
 - **LinesChanged**: lines added plus deleted by these commits (binary diffs count 0).
 - **LinesNew**: lines added by these commits.
 - **NumDevs**: distinct author e-mail addresses of these commits.
+- **NumFixes**: those of these commits whose subject speaks of a fix, bug, crash, overflow, leak, CVE, fuzzer or the
+  like.
+- **NumRecentChanges**: those of these commits made in the year before the newest commit of the repository. Recent
+  changes are what regression fuzzing targets (Zhu and Böhme, CCS 2021).
+- **NumMinorDevs**: authors of less than 5% of these commits (Bird et al., ESEC/FSE 2011).
 
 Merge commits are skipped and renames are followed, so a file's history includes the commits made under its earlier
 names; a file created as a copy of another one starts its history when it was created, and a file renamed to the name
-of a deleted one does not inherit the deleted file's history. All four come from one `git log --numstat` pass per
-repository, whose duration is shared out over the repository's files and recorded as the computation time of each of
-the four.
+of a deleted one does not inherit the deleted file's history. All of them come from one `git log --numstat` pass per
+repository, whose duration is shared out over the repository's files and recorded as the computation time of each.
 
 ## Scores
 
@@ -86,6 +110,8 @@ every function wins for most metrics. Thresholds run from 0 in fixed steps per m
 ## System-macro filter
 
 By default, nodes located in system headers (the image's `/usr/include`, the compiler's builtin headers) and nodes
-produced by expanding macros defined there are invisible to all product metrics, so e.g. the branch inside
-`assert()` does not raise the cyclomatic complexity. `main.py --with-system-macros` turns the filter off, which is
-faster and is how the main results of the thesis (`result_data/with_system_makros`) were computed.
+produced by expanding macros defined there are invisible to all product metrics, so e.g. the branch inside `assert()`
+does not raise the cyclomatic complexity. Lines of code and Halstead volume count the code as written. Calls that are
+macros, such as glibc's `alloca`, are hidden as well; without the filter, each `NULL` is a cast. `main.py
+--with-system-macros` turns the filter off, which is faster and is how the main results of the thesis
+(`result_data/with_system_makros`) were computed.

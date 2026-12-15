@@ -21,7 +21,9 @@ from clang import cindex
 from clang.cindex import CursorKind, TranslationUnit
 
 from . import write_json
+from .metrics import complexity_metrics as complexity
 from .metrics import leopard_metrics as leopard
+from .metrics import memory_metrics as memory
 from .metrics import project_metrics
 from .metrics.improving_fuzzing_metrics import calculate_loc
 from .prepare_projects import LLVM_VERSION
@@ -49,6 +51,15 @@ PRODUCT_METRICS = {
     "number of variables involved in control predicates": (
         leopard.calculate_number_of_variables_involved_in_control_predicates
     ),
+    "number of array accesses": memory.calculate_number_of_array_accesses,
+    "number of memory function calls": memory.calculate_number_of_memory_function_calls,
+    "number of local arrays": memory.calculate_number_of_local_arrays,
+    "number of uninitialized variables": memory.calculate_number_of_uninitialized_variables,
+    "number of casts": memory.calculate_number_of_casts,
+    "number of integer arithmetic": memory.calculate_number_of_integer_arithmetic,
+    "cognitive complexity": complexity.calculate_cognitive_complexity,
+    "halstead volume": complexity.calculate_halstead_volume,
+    "number of called functions": complexity.calculate_number_of_called_functions,
 }
 
 # OSS-Fuzz builds the ARVO cases for x86-64 Linux; a fixed target keeps #ifdef'd code independent of the host.
@@ -310,7 +321,7 @@ def run(instance_dir: Path, llvm_dir: Path, data_dir: Path, *, filter_system_mac
             continue
         if tu is None:
             continue
-        for metric in project_metrics.PROCESS_METRICS:  # one pass yields all four, so each is charged its share
+        for metric in project_metrics.PROCESS_METRICS:  # one pass yields all of them, so each is charged its share
             timings[metric].append(git_seconds.get(path, 0.0))
         functions = result[path] = {"__project_metrics__": histories[path]}
         for cursor in iter_functions(tu, path):

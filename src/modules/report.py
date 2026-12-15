@@ -25,6 +25,8 @@ FAMILIES = {
     "Size & complexity": {
         "lines of code": "Non-blank, non-comment lines of the function.",
         "cyclomatic complexity": "1 + decision points (if, loops, case labels, ?:, catch).",
+        "cognitive complexity": "Like cyclomatic complexity, but nested control flow weighs more.",
+        "halstead volume": "Tokens of the function × log2 of its distinct tokens.",
     },
     "Loops": {
         "number of loops": "Loops (for, while, do, range-based for) in the function.",
@@ -34,6 +36,7 @@ FAMILIES = {
     "Dependency": {
         "number of parameter variables": "Declared parameters.",
         "number of callee parameter variables": "Distinct variables passed as arguments to calls.",
+        "number of called functions": "Distinct functions called.",
     },
     "Pointers": {
         "number of pointer arithmetic": "Pointer operations: p ± n, p − q, p += n, ++/-- on a pointer, *p and p->m.",
@@ -48,11 +51,22 @@ FAMILIES = {
         "number of if structures without else": "if statements without an else branch.",
         "number of variables involved in control predicates": "Distinct variables used in control conditions.",
     },
+    "Memory safety": {
+        "number of array accesses": "a[i], including operator[] of C++ containers.",
+        "number of memory function calls": "Calls that allocate, free, copy or fill memory, new and delete.",
+        "number of local arrays": "Arrays on the stack.",
+        "number of uninitialized variables": "Local variables declared without a value.",
+        "number of casts": "Explicit casts, except to void.",
+        "number of integer arithmetic": "+ - * / % << >> and their assignments on integers.",
+    },
     PROCESS: {
         "NumChanges": "Commits that changed the file of the function.",
         "LinesChanged": "Lines added plus deleted in the file by these commits.",
         "LinesNew": "Lines added to the file by these commits.",
         "NumDevs": "Distinct authors of these commits.",
+        "NumFixes": "Commits to the file that speak of a fix, bug, crash, overflow, CVE, fuzzer, ...",
+        "NumRecentChanges": "Commits to the file in the year before the newest commit.",
+        "NumMinorDevs": "Authors of less than 5% of the commits to the file.",
     },
 }
 FAMILY = {metric: family for family, metrics in FAMILIES.items() for metric in metrics}
@@ -625,7 +639,7 @@ def _cost(r: _Results) -> str:
             f'<text class="ink" x="0" y="{y + 4:.1f}">{_e(name)}{" †" * git}</text>'
             f'<circle class="pt" cx="{sx(v):.1f}" cy="{y:.1f}" r="5" data-tip="{_e(tip)}"/>'
         )
-    git_total = max((row[2] for row in rows if _family(row[0]) == PROCESS), default=0)  # one git pass for all four
+    git_total = max((row[2] for row in rows if _family(row[0]) == PROCESS), default=0)  # one git pass for all of them
     total = git_total + sum(row[2] for row in rows if _family(row[0]) != PROCESS)
     git = f", {_duration(git_total)} of it for the git history" if git_total else ""
     table = "".join(

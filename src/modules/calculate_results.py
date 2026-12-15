@@ -43,10 +43,22 @@ THRESHOLD_STEPS = {
     "maximum of data dependent control structures": 10,
     "number of if structures without else": 10,
     "number of variables involved in control predicates": 2,
+    "number of array accesses": 10,
+    "number of memory function calls": 5,
+    "number of local arrays": 1,
+    "number of uninitialized variables": 5,
+    "number of casts": 10,
+    "number of integer arithmetic": 20,
+    "cognitive complexity": 50,
+    "halstead volume": 5000,
+    "number of called functions": 10,
     "NumChanges": 50,
     "LinesChanged": 10000,
     "LinesNew": 10000,
     "NumDevs": 5,
+    "NumFixes": 20,
+    "NumRecentChanges": 10,
+    "NumMinorDevs": 5,
 }
 
 # One row of result_states.json: {metric: {threshold: [fields in this order]}}; state_value reads it

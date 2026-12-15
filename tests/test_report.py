@@ -4,8 +4,10 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from modules import ROOT, read_json, write_json
+from modules.calculate_metrics import PRODUCT_METRICS
 from modules.calculate_results import SCORES, calculate_results
-from modules.report import _greedy, write_report
+from modules.metrics.project_metrics import PROCESS_METRICS
+from modules.report import DEFINITION, _greedy, write_report
 
 ANALYSIS = Path(__file__).parent / "data" / "analysis"
 THESIS = ROOT / "result_data"
@@ -60,6 +62,10 @@ def test_report_of_a_fresh_analysis(tmp_path):
 
     assert_self_contained(html)
     assert f"Together: <b>{len(read_json(data / 'general' / 'vulnerable_functions.json'))}</b> of" in html
+
+
+def test_every_metric_is_defined():
+    assert set(DEFINITION) == set(PRODUCT_METRICS) | set(PROCESS_METRICS)
 
 
 def test_greedy_adds_the_metric_with_the_most_new_vulnerabilities():

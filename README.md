@@ -28,7 +28,7 @@
 1. **Preparation**: downloads the newest `arvo.db` and libclang.
 2. **ARVO data**: one JSON per project with its crashes and the code location of each.
 3. **Cases**: for each case in parallel, runs `arvo compile` in its Docker image, copies the sources, `/usr/include`
-   and `/work` without binaries, computes 16 product metrics per function and 4 git process metrics per file (see
+   and `/work` without binaries, computes 25 product metrics per function and 7 git process metrics per file (see
    [docs/Metrics.md](docs/Metrics.md)) and deletes the copy and the image again. Cases that crash outside
    `/src/<project>`, e.g. in a library next to the project, are skipped.
 4. **Results**: matches every vulnerability to its function and reports coverage, precision, recall, lift and
@@ -52,7 +52,7 @@ small disk makes the run slower; only a few images are larger (LibreOffice: 26 G
 `arvo.db` is downloaded once; delete it to switch to a newer ARVO release.
 
 Results land in `data/general/` (open `report.html` for the overview), logs in `logs/`. Finished cases are not recomputed, so use a separate checkout for
-each `--with-system-macros` setting.
+each `--with-system-macros` setting and delete `data/metrics/` after a change of the metrics.
 
 ## Further analyses
 

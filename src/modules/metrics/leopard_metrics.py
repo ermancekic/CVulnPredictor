@@ -103,7 +103,7 @@ def children(cursor) -> list:
     return [child for child in cursor.get_children() if not _ignored(child, index)]
 
 
-def _walk(cursor):
+def walk(cursor):
     """Yield `cursor` and all of its descendants."""
     stack = [cursor]
     while stack:
@@ -116,12 +116,12 @@ def _referenced_variables(cursor, references=_REFERENCES, variables=_VARIABLES) 
     """Names of all variable references in the subtree, one entry per occurrence."""
     return [
         node.spelling
-        for node in _walk(cursor)
+        for node in walk(cursor)
         if node.kind in references and (ref := node.referenced) is not None and ref.kind in variables
     ]
 
 
-def _parts(cursor) -> list:
+def parts(cursor) -> list:
     """The children of a control statement by position, None where the system-macro filter hides one.
 
     The init statement of a C++17 `if (init; condition)` is left out.
@@ -133,15 +133,15 @@ def _parts(cursor) -> list:
     return [None if index is not None and _ignored(node, index) else node for node in nodes]
 
 
-def _branches(cursor) -> list:
+def branches(cursor) -> list:
     """[then] or [then, else] of an if statement, None where the system-macro filter hides one."""
-    parts = _parts(cursor)
-    declares = parts and parts[0] is not None and parts[0].kind == CursorKind.VAR_DECL
-    return parts[2:] if declares else parts[1:]  # `if (T *p = f())` has the declaration and its test as children
+    nodes = parts(cursor)
+    declares = nodes and nodes[0] is not None and nodes[0].kind == CursorKind.VAR_DECL
+    return nodes[2:] if declares else nodes[1:]  # `if (T *p = f())` has the declaration and its test as children
 
 
 def _condition(cursor):
-    nodes = _parts(cursor)
+    nodes = parts(cursor)
     if cursor.kind == CursorKind.FOR_STMT and (semicolons := _for_header_semicolons(cursor)):
         # libclang omits empty for-clauses, so the condition is not always the second child
         first, second = semicolons
@@ -174,7 +174,7 @@ def _count_outermost_containing(cursor, kinds) -> int:
     while stack:
         node = stack.pop()
         if node.kind in kinds:
-            count += any(n.kind in kinds for child in children(node) for n in _walk(child))
+            count += any(n.kind in kinds for child in children(node) for n in walk(child))
         else:
             stack.extend(children(node))
     return count
@@ -185,14 +185,14 @@ def _count_outermost_containing(cursor, kinds) -> int:
 
 def calculate_cyclomatic_complexity(cursor) -> int:
     """1 + number of decision points (if, loops, case, ?:, catch); && and || do not count."""
-    return 1 + sum(node.kind in DECISION_KINDS for node in _walk(cursor))
+    return 1 + sum(node.kind in DECISION_KINDS for node in walk(cursor))
 
 
 # --- Loop structures -----------------------------------------------------------------------------------------------
 
 
 def calculate_number_of_loops(cursor) -> int:
-    return sum(node.kind in LOOP_KINDS for node in _walk(cursor))
+    return sum(node.kind in LOOP_KINDS for node in walk(cursor))
 
 
 def calculate_number_of_nested_loops(cursor) -> int:
@@ -221,7 +221,7 @@ def calculate_number_of_parameter_variables(cursor) -> int:
 def calculate_number_of_callee_parameter_variables(cursor) -> int:
     """Distinct variables passed as arguments to calls."""
     names = set()
-    for node in _walk(cursor):
+    for node in walk(cursor):
         if node.kind == CursorKind.CALL_EXPR:
             for argument in node.get_arguments():
                 names.update(_referenced_variables(argument))
@@ -253,7 +253,7 @@ def _is_arrow_access(cursor) -> bool:
     return bool(accessors) and accessors[-1] == "->"
 
 
-def _pointer_operations(cursor) -> list[tuple]:
+def pointer_operations(cursor) -> list[tuple]:
     """The pointer operations `cursor` performs itself, each given as the tuple of its pointer operands.
 
     Counted are pointer +/- integer, pointer - pointer, pointer +=/-= integer, ++/-- on a pointer,
@@ -289,15 +289,15 @@ def _pointer_variable_uses(cursor) -> list[str]:
     """One name per (pointer operation, variable occurrence in one of its operands)."""
     return [
         name
-        for node in _walk(cursor)
-        for operands in _pointer_operations(node)
+        for node in walk(cursor)
+        for operands in pointer_operations(node)
         for operand in operands
         for name in _referenced_variables(operand, _POINTER_REFERENCES, _POINTER_VARIABLES)
     ]
 
 
 def calculate_number_of_pointer_arithmetic(cursor) -> int:
-    return sum(len(_pointer_operations(node)) for node in _walk(cursor))
+    return sum(len(pointer_operations(node)) for node in walk(cursor))
 
 
 def calculate_number_of_variables_involved_in_pointer_arithmetic(cursor) -> int:
@@ -324,7 +324,7 @@ def calculate_maximum_nesting_level_of_control_structures(cursor) -> int:
         if node.kind in CONTROL_KINDS:
             depth += 1
             deepest = max(deepest, depth)
-        otherwise = _branches(node)[1:] if node.kind == CursorKind.IF_STMT else []
+        otherwise = branches(node)[1:] if node.kind == CursorKind.IF_STMT else []
         stack.extend(
             (child, depth - (child.kind == CursorKind.IF_STMT and child in otherwise)) for child in children(node)
         )
@@ -334,7 +334,7 @@ def calculate_maximum_nesting_level_of_control_structures(cursor) -> int:
 def calculate_maximum_of_control_dependent_control_structures(cursor) -> int:
     """Largest number of control structures within one control structure's subtree (itself included)."""
     return max(
-        (sum(n.kind in CONTROL_KINDS for n in _walk(node)) for node in _walk(cursor) if node.kind in CONTROL_KINDS),
+        (sum(n.kind in CONTROL_KINDS for n in walk(node)) for node in walk(cursor) if node.kind in CONTROL_KINDS),
         default=0,
     )
 
@@ -342,21 +342,21 @@ def calculate_maximum_of_control_dependent_control_structures(cursor) -> int:
 def calculate_maximum_of_data_dependent_control_structures(cursor) -> int:
     """Largest number of control-structure predicates that reference one and the same variable."""
     uses = Counter()
-    for node in _walk(cursor):
+    for node in walk(cursor):
         if node.kind in CONTROL_KINDS and (condition := _condition(node)) is not None:
             uses.update(set(_referenced_variables(condition)))
     return max(uses.values(), default=0)
 
 
 def calculate_number_of_if_structures_without_else(cursor) -> int:
-    return sum(node.kind == CursorKind.IF_STMT and len(_branches(node)) < 2 for node in _walk(cursor))
+    return sum(node.kind == CursorKind.IF_STMT and len(branches(node)) < 2 for node in walk(cursor))
 
 
 def calculate_number_of_variables_involved_in_control_predicates(cursor) -> int:
     return len(
         {
             name
-            for node in _walk(cursor)
+            for node in walk(cursor)
             if node.kind in CONTROL_KINDS and (condition := _condition(node)) is not None
             for name in _referenced_variables(condition)
         }
