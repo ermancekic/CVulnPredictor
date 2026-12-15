@@ -1,0 +1,30 @@
+[project]
+name = "cvulnpredictor"
+version = "2.0.0"
+description = "Evaluates software metrics as targeting strategies for directed fuzzing on the ARVO (OSS-Fuzz) vulnerability dataset."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.7",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "helpers"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["src/clang"]  # vendored libclang bindings
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]

@@ -1,29 +1,16 @@
-# Python cache files
+# Python
 __pycache__/
 *.py[cod]
-*$py.class
+.venv/
 .pytest_cache/
+.ruff_cache/
 
-# VS Code
+# Editors
 .vscode/
 
-# data and repositories directories
-data/
-repositories/
-ARVO/
-arvo.db
-
-crashminer/
-venv/
-LLVM-20.1.7-Linux-X64/
-LLVM-20.1.8-Linux-X64/
-LLVM-20.1.8-Linux-X64.tar.xz
-llvm-project-llvmorg-20.1.8/
-LLVM-21.1.2-Linux-X64/
-llvm-project-llvmorg-21.1.2
-logs/
-projects_2023-11-14.json
-testcases.tar.gz
-testcases/
-
-ARVO-Meta/
+# Pipeline inputs and outputs (all reproducible)
+/arvo.db
+/data/
+/logs/
+/repositories/
+/toolchain/
