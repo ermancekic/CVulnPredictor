@@ -1,180 +1,67 @@
-"""
-prepare_projects.py
+"""Project preparation: fetch the ARVO database and the libclang toolchain, each only when it is missing."""
 
-This module sets up necessary directories and clones OSS-Fuzz core, vulnerabilities,
-and OSS-Fuzz projects repositories. It filters projects by language, handles commits
-for vulnerable projects, and returns structured project tuples for analysis.
-"""
-
-import ujson as json
-import os
-import subprocess
 import logging
+import platform
+import subprocess
+import tarfile
+from pathlib import Path
 
-def prepare_directories():
-    """
-    Create necessary project directories for metrics and repositories.
+# v3.0.0 extends the dataset from 5,031 to 6,138 cases; the thesis results are based on v2.0.0.
+ARVO_DB_URL = "https://github.com/n132/ARVO-Meta/releases/download/v2.0.0/arvo.db"
 
-    Args:
-        None
+# Newest LLVM release with official Linux and macOS builds. The libclang Python bindings in src/clang/
+# are vendored from the same tag and must be replaced together with this version.
+LLVM_VERSION = "22.1.8"
+_LLVM_PLATFORMS = {
+    ("Linux", "x86_64"): "Linux-X64",
+    ("Linux", "aarch64"): "Linux-ARM64",
+    ("Darwin", "arm64"): "macOS-ARM64",
+}
 
-    Returns:
-        None
-    """
-    current_dir = os.getcwd()
-    directories = [
-        os.path.join(current_dir, "repositories"),
-        os.path.join(current_dir, "logs"),
-        os.path.join(current_dir, "data"),
-        os.path.join(current_dir, "data", "general"),
-        os.path.join(current_dir, "data", "metrics"),
-        os.path.join(current_dir, "data", "includes"),
-        os.path.join(current_dir, "data", "found-methods"),
-        os.path.join(current_dir, "data", "single-metrics"),
-        os.path.join(current_dir, "data", "not-found-methods"),
-        os.path.join(current_dir, "data", "times"),
-        os.path.join(current_dir, "data", "arvo-projects"),
-    ]
 
-    for directory in directories:
-        if not os.path.exists(directory):
-            os.makedirs(directory)
-            logging.info(f"Directory created: {directory}")
-        else:
-            logging.info(f"Directory already exists: {directory}")
+def _download(url: str, target: Path) -> None:
+    part = target.with_name(target.name + ".part")
+    subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", str(part), url], check=True)
+    part.replace(target)
 
-def get_arvo_table():
-    """
-    Download the ARVO database (arvo.db) into the project root if it's missing.
 
-    Source:
-        https://github.com/n132/ARVO-Meta/releases/download/v2.0.0/arvo.db
-
-    Behavior:
-      - If arvo.db already exists in the CWD, skip download.
-      - Otherwise, download quietly via wget and place it as ./arvo.db
-      - Log progress and any errors.
-    """
-    current_dir = os.getcwd()
-    target_path = os.path.join(current_dir, "arvo.db")
-    url = "https://github.com/n132/ARVO-Meta/releases/download/v2.0.0/arvo.db"
-
-    # Skip if file already exists and is non-empty
-    if os.path.exists(target_path) and os.path.getsize(target_path) > 0:
-        logging.info("arvo.db already exists, skipping download…")
+def get_arvo_table(db_path: Path) -> None:
+    """Download arvo.db (ARVO-Meta) to `db_path` unless it already exists."""
+    if db_path.is_file() and db_path.stat().st_size > 0:
+        logging.info("%s already exists, skipping download", db_path)
         return
+    logging.info("Downloading %s", ARVO_DB_URL)
+    _download(ARVO_DB_URL, db_path)
 
-    try:
-        logging.info("Downloading arvo.db…")
-        subprocess.run(["wget", "-q", url, "-O", target_path], check=True)
-        # Basic validation
-        if not os.path.exists(target_path) or os.path.getsize(target_path) == 0:
-            raise RuntimeError("Downloaded arvo.db is empty or missing.")
-        logging.info(f"arvo.db successfully downloaded to {target_path}.")
-    except subprocess.CalledProcessError as cpe:
-        logging.info(f"Error downloading arvo.db: returncode={cpe.returncode}")
-        # Cleanup incomplete file if present
-        try:
-            if os.path.exists(target_path) and os.path.getsize(target_path) == 0:
-                os.remove(target_path)
-        except Exception:
-            pass
-    except Exception as e:
-        logging.info(f"Unexpected error downloading arvo.db: {e}")
 
-def get_clang_dependencies():
+def get_clang_dependencies(toolchain_dir: Path) -> Path:
+    """Install libclang and its builtin headers from the official LLVM release; return the install directory.
+
+    Only lib/libclang.* and lib/clang/<major>/include are kept (~160 MB of a 1.5-2 GB archive), extracted
+    straight from the download stream without storing the archive.
     """
-    Download and extract LLVM 21.1.2 binary and source archives for dependency analysis.
+    llvm_dir = toolchain_dir / f"llvm-{LLVM_VERSION}"
+    done = llvm_dir / ".complete"
+    if done.exists():
+        return llvm_dir
 
-    Performs these steps:
-      1) Downloads the binary archive (LLVM-21.1.2-Linux-X64.tar.xz) and extracts it to './LLVM-21.1.2-Linux-X64'.
-      2) Downloads the source archive (llvm-project-llvmorg-21.1.2.tar.gz) and extracts it to './llvm-project-llvmorg-21.1.2'.
-    If the target directories already exist, downloading and extraction are skipped.
-
-    Returns:
-        dict: A dictionary with:
-            'binary_dir' (str): Path to the extracted LLVM binary directory.
-            'source_dir' (str): Path to the extracted LLVM source directory.
-
-    Raises:
-        subprocess.CalledProcessError: If any download or extraction command fails.
-    """
-    current_dir = os.getcwd()
-    llvm_version = "21.1.2"
-
-    # 1) Binärpaket (Linux X64 .tar.xz)
-    bin_archive = f"LLVM-{llvm_version}-Linux-X64.tar.xz"
-    bin_url     = f"https://github.com/llvm/llvm-project/releases/download/llvmorg-{llvm_version}/{bin_archive}"
-    bin_target  = os.path.join(current_dir, bin_archive.replace('.tar.xz', ''))
-
-    # 2) Quellcode-Archiv (.tar.gz)
-    src_archive = f"llvm-project-llvmorg-{llvm_version}.tar.gz"
-    src_url     = f"https://github.com/llvm/llvm-project/archive/refs/tags/llvmorg-{llvm_version}.tar.gz"
-    src_target  = os.path.join(current_dir, f"llvm-project-llvmorg-{llvm_version}")
-
-    def download_and_extract(url, archive_name, target_dir, tar_opts):
-        if os.path.exists(target_dir):
-            logging.info(f"{target_dir} already exists, skipping download and extraction.")
-            return
-        logging.info(f"Downloading: {url}")
-        subprocess.run(["wget", "-q", url, "-O", archive_name], check=True)
-        logging.info(f"Extracting {archive_name} to {current_dir}...")
-        subprocess.run(["tar", tar_opts, archive_name], check=True)
-        try:
-            os.remove(os.path.join(current_dir, archive_name))
-        except Exception as e:
-            logging.info(f"Error deleting archive {archive_name}: {e}")
-
-    # Binärpaket (.tar.xz)
-    download_and_extract(
-        url=bin_url,
-        archive_name=bin_archive,
-        target_dir=bin_target,
-        tar_opts="-xf"
+    platform_name = _LLVM_PLATFORMS.get((platform.system(), platform.machine()))
+    if platform_name is None:
+        raise RuntimeError(f"LLVM {LLVM_VERSION} has no official build for {platform.system()} {platform.machine()}")
+    url = (
+        f"https://github.com/llvm/llvm-project/releases/download/llvmorg-{LLVM_VERSION}/"
+        f"LLVM-{LLVM_VERSION}-{platform_name}.tar.xz"
     )
-
-    # Quellcode-Archiv (.tar.gz)
-    download_and_extract(
-        url=src_url,
-        archive_name=src_archive,
-        target_dir=src_target,
-        tar_opts="-xzf"
-    )
-
-    return {
-        "binary_dir": bin_target,
-        "source_dir": src_target
-    }
-
-def get_project_includes():
-    """
-    Extracts include files from all OSS projects and saves them in data/includes.
-    """
-    logging.info("Generate include lists for OSS-Projects...")
-    cwd = os.getcwd()
-    includes_path = os.path.join(cwd, "data", "includes")
-    oss_projects_path = os.path.join(cwd, "repositories")
-    
-    for entry in os.listdir(oss_projects_path):
-        project_dir = os.path.join(oss_projects_path, entry)
-        if not os.path.isdir(project_dir):
-            continue
-        # Skip if includes JSON already exists
-        output_file = os.path.join(includes_path, f"{entry}.json")
-        if os.path.exists(output_file):
-            logging.info(f"Includes for project {entry} already exist, skipping.")
-            continue
-        includes = []
-        for root, dirs, files in os.walk(project_dir):
-            for file in files:
-                if file.endswith(('.h', '.hpp')):
-                    # Use absolute paths for includes
-                    abs_path = os.path.abspath(os.path.join(root, file))
-                    includes.append(abs_path)
-        output_file = os.path.join(includes_path, f"{entry}.json")
-        try:
-            with open(output_file, 'w', encoding='utf-8') as out_f:
-                json.dump(includes, out_f, indent=2, ensure_ascii=False)
-            logging.info(f"Includes for project {entry} written to {output_file}.")
-        except Exception as e:
-            logging.info(f"Error writing include file for {entry}: {e}")
+    keep = ("lib/libclang.so", "lib/libclang.dylib", f"lib/clang/{LLVM_VERSION.split('.')[0]}/include/")
+    logging.info("Downloading libclang from %s", url)
+    with subprocess.Popen(["curl", "-fsSL", "--retry", "3", url], stdout=subprocess.PIPE) as curl:
+        with tarfile.open(fileobj=curl.stdout, mode="r|xz") as archive:
+            for member in archive:
+                member.name = member.name.partition("/")[2]  # drop the top-level LLVM-<version>-<platform>/ folder
+                if member.name.startswith(keep):
+                    archive.extract(member, llvm_dir, filter="data")
+        curl.stdout.read()  # drain the tail so curl can exit
+    if curl.returncode:
+        raise subprocess.CalledProcessError(curl.returncode, curl.args)
+    done.touch()
+    return llvm_dir
