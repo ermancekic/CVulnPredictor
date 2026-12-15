@@ -4,7 +4,7 @@
 2. ARVO data extraction: one JSON per project with its crashes and their code locations.
 3. Per case and in parallel: extract the case from its ARVO image, calculate its metrics and delete the extracted
    files again, so the disk only ever holds the cases in progress.
-4. Result analysis: timing statistics, threshold sweep, best thresholds, overlaps and plots.
+4. Result analysis: timing statistics, threshold sweep, best thresholds, overlaps, plots and report.html.
 
 Every step skips work that is already done, so an interrupted run can simply be restarted.
 """
@@ -26,6 +26,7 @@ from modules import (
     get_projects,
     prepare_projects,
     read_json,
+    report,
     retrieve_arvo_table_data,
     write_json,
 )
@@ -126,6 +127,7 @@ def main() -> None:
         )
         calculate_results.calculate_time_stats(DATA_DIR / "times", DATA_DIR / "general" / "times_summary.json")
         calculate_results.calculate_results(DATA_DIR, workers=args.workers)
+        report.write_report(DATA_DIR / "general")
     finally:
         runtimes = DATA_DIR / "times" / "main.json"
         write_json(runtimes, [*(read_json(runtimes) if runtimes.exists() else []), time.perf_counter() - started])

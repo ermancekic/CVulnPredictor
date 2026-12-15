@@ -31,7 +31,7 @@
    and `/work` without binaries, computes 16 product metrics per function and 4 git process metrics per file (see
    [docs/Metrics.md](docs/Metrics.md)) and deletes the copy and the image again.
 4. **Results**: matches every vulnerability to its function and reports coverage, precision, recall, lift and
-   F1–F3 per threshold, the best thresholds, the overlap between metrics, timings and plots.
+   F1–F3 per threshold, the best thresholds, the overlap between metrics, timings, plots and an HTML report.
 
 Every step skips work that is already done, so a stopped run can simply be restarted.
 
@@ -50,7 +50,7 @@ Only the cases in progress are on disk; a new case waits while less than 20 GB a
 run slower, not fail. Docker Hub allows 100 anonymous image pulls per hour, `docker login` raises the limit.
 `arvo.db` is downloaded once; delete it to switch to a newer ARVO release.
 
-Results land in `data/general/`, logs in `logs/`. Finished cases are not recomputed, so use a separate checkout for
+Results land in `data/general/` (open `report.html` for the overview), logs in `logs/`. Finished cases are not recomputed, so use a separate checkout for
 each `--with-system-macros` setting.
 
 ## Further analyses
@@ -60,6 +60,7 @@ uv run helpers/greedy_set_cover.py               # metric order by newly found v
 uv run helpers/print_covered_methods_of_set.py   # methods flagged along that order
 uv run helpers/print_unique_vulns.py --score f3  # vulnerabilities only one metric finds
 uv run helpers/print_ast.py FILE.c               # the AST as the metrics see it
+uv run helpers/report.py result_data/with_system_makros  # report.html for another results directory
 ```
 
 ## Tests
@@ -68,5 +69,5 @@ uv run helpers/print_ast.py FILE.c               # the AST as the metrics see it
 uv run pytest
 ```
 
-The results of the thesis are in `result_data/`. `src/clang/` holds the libclang Python bindings of LLVM 22.1.8
+The results of the thesis are in `result_data/`, each with its `report.html`. `src/clang/` holds the libclang Python bindings of LLVM 22.1.8
 (Apache-2.0 WITH LLVM-exception).
