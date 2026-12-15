@@ -1,40 +1,68 @@
-<img src="Logo.png" alt="Logo" width="200">
+<p align="center">
+  <img src="Logo.png" alt="CVulnPredictor logo" width="200">
+</p>
 
-# CVulnPredictor
+<h1 align="center">CVulnPredictor</h1>
 
-CVulnPredictor is the end-to-end pipeline that underpins my Bachelor's thesis on evaluating software metrics as targeting strategies for directed fuzzing in OSS-Fuzz projects. It clones vulnerable OSS-Fuzz cases, computes a rich set of process and product metrics, and quantifies which metrics surface vulnerable functions most efficiently.
+<p align="center">
+  Which software metrics lead a directed fuzzer to vulnerable code?<br>
+  The pipeline of my Bachelor's thesis, evaluated on the reproducible OSS-Fuzz vulnerabilities of ARVO.
+</p>
 
-## Overview
+<p align="center">
+  <a href="https://www.python.org"><img alt="Python 3.12 or newer" src="https://img.shields.io/badge/Python-3.12%2B-2f9a5c"></a>
+  <a href="https://clang.llvm.org"><img alt="libclang 22.1.8" src="https://img.shields.io/badge/libclang-22.1.8-2a5ea8"></a>
+  <a href="https://docs.astral.sh/uv/"><img alt="uv" src="https://img.shields.io/badge/uv-e0638d"></a>
+</p>
 
-At a high level the system:
-- prepares a reproducible workspace (folder layout, ARVO database, bundled Clang/LLVM toolchain),
-- exports per-project crash manifests from the ARVO dataset and enriches them with best-effort file/line/function locations,
-- replays ARVO Docker images to extract the vulnerable source code plus its headers and build artifacts,
-- computes file-level process metrics and function-level product metrics via Clang’s Python bindings, and
-- analyzes the metric outputs to measure lift, precision/recall, coverage, and \(F_\beta\) scores while recording timing data and overlaps.
+<p align="center">
+  <a href="https://github.com/n132/ARVO-Meta"><img alt="ARVO" src="https://img.shields.io/badge/ARVO-b0683f"></a>
+  <a href="https://google.github.io/oss-fuzz/"><img alt="OSS-Fuzz" src="https://img.shields.io/badge/OSS--Fuzz-b0683f"></a>
+  <a href="https://www.docker.com"><img alt="Docker" src="https://img.shields.io/badge/Docker-6e7199"></a>
+  <a href="https://numpy.org"><img alt="NumPy" src="https://img.shields.io/badge/NumPy-6e7199"></a>
+  <a href="https://matplotlib.org"><img alt="Matplotlib" src="https://img.shields.io/badge/Matplotlib-6e7199"></a>
+</p>
 
-The overall goal is to determine which metrics best identify code that deserves attention during directed fuzzing campaigns.
+## Pipeline
 
+1. **Preparation**: downloads `arvo.db` and libclang.
+2. **ARVO data**: one JSON per project with its crashes and the code location of each.
+3. **Projects**: runs `arvo compile` in the Docker image of every case and copies the sources, `/usr/include` and
+   `/work` to `repositories/`.
+4. **Metrics**: 16 product metrics per function and 4 git process metrics per file, see
+   [docs/Metrics.md](docs/Metrics.md).
+5. **Results**: matches every vulnerability to its function and reports coverage, precision, recall, lift and
+   F1–F3 per threshold, the best thresholds, the overlap between metrics, timings and plots.
 
-## Metrics
+Every step skips work that is already done, so a stopped run can simply be restarted.
 
-- Detailed list: `docs/Metrics.md`.
-- **Function-level (product) metrics:** cyclomatic complexity, LOC, loop nesting, pointer arithmetic intensity, control-structure depth, argument usage, and related structural features extracted from the AST.
-- **File-level (process) metrics:** accumulated commit counts, lines added/changed, and distinct contributors gathered via Git history.
+## Start
 
-Together these metrics describe both the inherent complexity of a function and the development churn around its file, allowing the analysis to blend static structure with change history.
-
-## Requirements
-
-- `python3`, `python3-pip`, `python3-venv`, `git`, `docker`
-- The pipeline downloads the necessary Clang/LLVM artifacts automatically during the Project Preparation step.
-
-## Running the Pipeline
-
-Run the full end-to-end workflow from the repository root:
+Requires [uv](https://docs.astral.sh/uv/), `git`, `curl` and `docker` on Linux (x86-64, ARM64) or macOS (ARM64).
 
 ```bash
-./src/run.sh
+uv run src/main.py                       # metric step on all CPUs
+uv run src/main.py --workers 16
+uv run src/main.py --with-system-macros  # also count code from system headers and their macros
 ```
 
-The script invokes `main.py`, which walks through each stage in order. Logs and per-step progress reports are written to `logs/`. If a step already produced the expected artifacts it is skipped, keeping reruns fast and safe.
+Results land in `data/general/`, logs in `logs/`. Finished cases are not recomputed, so use a separate checkout for
+each `--with-system-macros` setting.
+
+## Further analyses
+
+```bash
+uv run helpers/greedy_set_cover.py               # metric order by newly found vulnerabilities
+uv run helpers/print_covered_methods_of_set.py   # methods flagged along that order
+uv run helpers/print_unique_vulns.py --score f3  # vulnerabilities only one metric finds
+uv run helpers/print_ast.py FILE.c               # the AST as the metrics see it
+```
+
+## Tests
+
+```bash
+uv run pytest
+```
+
+The results of the thesis are in `result_data/`. `src/clang/` holds the libclang Python bindings of LLVM 22.1.8
+(Apache-2.0 WITH LLVM-exception).

@@ -1,54 +1,67 @@
-# Leopard C 
+# Metrics
 
-- **Lines of Code (LOC)**
-  - Distinct source lines within the function body that are neither comments nor blank lines
+Product metrics are computed per function on the libclang AST (`src/modules/metrics/leopard_metrics.py`,
+`improving_fuzzing_metrics.py`), process metrics per file from git (`project_metrics.py`). Control statements are
+`if`, `for`, `while`, `do`, C++ range-based `for` and `switch`; loops are all of them except `if` and `switch`.
 
-- **Cyclomatic Complexity**
-  - Approximates cyclomatic complexity by counting decision points (if/for/while/case/catch and ?:) plus one for the function entry.
-- **Number of Loops**
-  - Counts all loop constructs (for, while, do, and C++ range-for) in the function.
-- **Number of Nested Loops**
-  - Counts loops that contain at least one other loop somewhere in their subtree.
-- **Max Nesting Loop Depth**
-  - Returns the maximum depth of nested loop constructs within the function.
+## Size and complexity
 
-# Leopard V
+- **Lines of code**: distinct non-blank, non-comment lines of the function in its own file.
+- **Cyclomatic complexity**: 1 + decision points (`if`, loops, `case` labels, `?:`, C++ `catch`). `&&` and `||`
+  do not count.
 
-## Dependency
-- **Number of Parameter Variables**
-  - Number of input parameters of the function
-- **Number of Callee Parameters Variables**
-  - Counts distinct variables that are passed as arguments to function calls within the function.
+## Loop structures (LEOPARD C)
 
-## Pointers
-- **Number of Pointer Arithmetic Ops**
-  - CCounts pointer-arithmetic operations (binary, compound assignments, and ++/--) involving pointer operands.
-- **Number of Variables Involved in Pointer Arithmetic**
-  - Counts distinct variables that participate in pointer-arithmetic operations.
-- **Max Pointer Aritmethic a Variable is involved in**
-  - Highest number of pointer arithmetic operations in which a single variable is involved
+- **Number of loops**: all loops of the function.
+- **Number of nested loops**: loop nests, i.e. outermost loops that contain at least one further loop. A
+  triple-nested loop counts once.
+- **Max nesting loop depth**: deepest nesting of loops.
 
-## Control Structures:
-- **Number of Nested Control Structures**
-  - Count of control structures that contain at least one other control structure in their subtree (container structures)
-- **Max Nesting Level of Control Structures**
-  - Maximum depth of nesting of control structures
-- **Max Control-Dependent Control Structures**
-  - For every control statement, counts the total number of control statements in its AST subtree (including itself) and returns the largest such total—i.e., the most control-structure-dense nested region by count (not depth).
-- **Max Data-Dependent Control Structures**
-  - Computes, for each variable, how many distinct control statements (if/while/for/do/switch/range-for) reference it in their condition and returns the maximum of these counts—i.e., which variable most often governs decisions.
-- **Number of if without else**
-  - Counting of all if-blocks without associated else
-- **Number of Variables in Control Predicates**
-  - Counts distinct variables used inside the conditions of control statements.
+## Dependency (LEOPARD V)
 
-# Project/Git Metrics
+- **Number of parameter variables**: declared parameters.
+- **Number of callee parameter variables**: distinct variables (locals, parameters, fields) referenced in the
+  arguments of calls.
 
-- **NumChanges**
-  - Total number of non-merge commits that modified the file since its creation, following renames (git log --follow).
-- **LinesChanged**
-  - Cumulative lines added plus lines deleted across all modifying commits (ignoring binary diffs where counts are unknown).
-- **LinesNew**
-  - Cumulative lines added across all modifying commits (deletions not included).
-- **NumDevs**
-  - Number of distinct authors (by email) who changed the file
+## Pointers (LEOPARD V)
+
+A pointer operation is pointer ± integer, pointer − pointer, pointer `+=`/`-=` integer, `++`/`--` on a pointer,
+dereferencing (`*p`) and member access through a pointer (`p->m`). Typedef'd pointer types count as pointers.
+
+- **Number of pointer arithmetic**: pointer operations in the function.
+- **Number of variables involved in pointer arithmetic**: distinct variables (locals, parameters) referenced in the
+  pointer operands of these operations.
+- **Max pointer arithmetic a variable is involved in**: the highest number of such references to one variable.
+
+## Control structures (LEOPARD V)
+
+The predicate of a control statement is the condition of `if`, `while`, `switch` and `do`, the condition clause of
+`for` and the range of a range-based `for`.
+
+- **Number of nested control structures**: outermost control statements that contain at least one further control
+  statement.
+- **Max nesting level of control structures**: deepest nesting of control statements; an `else if` stays on the
+  level of its chain.
+- **Max control-dependent control structures**: the largest number of control statements in the subtree of one
+  control statement (itself included).
+- **Max data-dependent control structures**: the largest number of predicates that reference one and the same
+  variable.
+- **Number of if without else**: `if` statements without `else` (an `else if` is an `else`).
+- **Number of variables in control predicates**: distinct variables (locals, parameters, fields) referenced in
+  predicates.
+
+## Process metrics (file level, from `git log --follow --no-merges --numstat`)
+
+- **NumChanges**: commits that modified the file, followed across renames.
+- **LinesChanged**: lines added plus deleted over these commits (binary diffs count 0).
+- **LinesNew**: lines added over these commits.
+- **NumDevs**: distinct author e-mail addresses.
+
+All four come from one `git log` per file; its duration is recorded as the computation time of each of them.
+
+## System-macro filter
+
+By default, nodes located in system headers (the image's `/usr/include`, the compiler's builtin headers) and nodes
+produced by expanding macros defined there are invisible to all product metrics, so e.g. the branch inside
+`assert()` does not raise the cyclomatic complexity. `main.py --with-system-macros` turns the filter off, which is
+faster and is how the main results of the thesis (`result_data/with_system_makros`) were computed.
