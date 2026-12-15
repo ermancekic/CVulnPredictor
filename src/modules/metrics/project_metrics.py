@@ -1,52 +1,61 @@
-"""Process metrics (Shin et al., TSE 2011) of one file, from its git history.
+"""Process metrics (Shin et al., TSE 2011) of every file of a git repository, from one pass over its history.
 
-All four come from a single `git log --follow --no-merges --numstat` run:
-- NumChanges:   commits that touched the file
-- LinesChanged: added plus deleted lines over these commits (binary diffs count 0)
-- LinesNew:     added lines over these commits
-- NumDevs:      distinct author e-mails
+- NumChanges:   commits that changed the file
+- LinesChanged: lines added plus deleted by these commits (binary diffs count 0)
+- LinesNew:     lines added by these commits
+- NumDevs:      distinct author e-mails of these commits
+
+Merge commits are skipped and renames are followed, so a file's history includes the commits made under its earlier
+names. A file created as a copy of another one starts its history when it was created (unlike `git log --follow`,
+which attaches the history of the copied file).
 """
 
 import logging
-import os
 import subprocess
 
 PROCESS_METRICS = ("NumChanges", "LinesChanged", "LinesNew", "NumDevs")
 
 
-def file_history(path: str) -> dict[str, int]:
-    """Process metrics of `path`; all 0 when the file is not tracked by git."""
+def repository_history(root: str) -> dict[str, dict[str, int]]:
+    """Process metrics of every file in the history of the repository at `root`, keyed by its path today."""
     log = subprocess.run(
-        [
-            "git",
-            "log",
-            "--follow",
-            "--no-merges",
-            "--numstat",
-            "--format=%x00%H%x00%ae%x00",
-            "--",
-            os.path.basename(path),
-        ],
-        cwd=os.path.dirname(path),
+        ["git", "log", "--no-merges", "--numstat", "-M", "-z", "--format=%x01%ae"],
+        cwd=root,
         capture_output=True,
         text=True,
         encoding="utf-8",
         errors="ignore",
     )
     if log.returncode != 0:
-        if "not a git repository" not in log.stderr:
-            logging.warning("git log failed for %s: %s", path, log.stderr.strip())
-        return dict.fromkeys(PROCESS_METRICS, 0)
+        logging.warning("git log failed in %s: %s", root, log.stderr.strip())
+        return {}
 
-    commits = added = deleted = 0
-    authors = set()
-    for line in log.stdout.splitlines():
-        if line.startswith("\x00"):  # commit header: \0<hash>\0<author email>\0
-            commits += 1
-            fields = line[1:].split("\x00")
-            if len(fields) >= 2 and fields[1].strip():
-                authors.add(fields[1].strip().lower())
-        elif len(stat := line.split("\t")) >= 3:  # numstat: <added>\t<deleted>\t<path>, "-" for binary files
-            added += int(stat[0]) if stat[0].strip().isdigit() else 0
-            deleted += int(stat[1]) if stat[1].strip().isdigit() else 0
-    return {"NumChanges": commits, "LinesChanged": added + deleted, "LinesNew": added, "NumDevs": len(authors)}
+    stats: dict[str, list] = {}  # path today -> [commits, added, deleted, authors]
+    renamed: dict[str, str] = {}  # earlier path -> path today
+    for commit in log.stdout.split("\x01")[1:]:  # newest first, so renames are known before older commits
+        email, _, numstat = commit.partition("\x00")
+        fields = numstat.split("\x00")  # "added\tdeleted\tpath", or "added\tdeleted\t", old path, new path
+        i = 0
+        while i < len(fields):
+            columns = fields[i].lstrip("\n").split("\t")
+            i += 1
+            if len(columns) != 3:
+                continue
+            added, deleted, path = columns
+            old = path
+            if not path:
+                old, path = fields[i], fields[i + 1]
+                i += 2
+            path = renamed.get(path, path)
+            if old != path:
+                renamed[old] = path
+            entry = stats.setdefault(path, [0, 0, 0, set()])
+            entry[0] += 1
+            entry[1] += int(added) if added.isdigit() else 0
+            entry[2] += int(deleted) if deleted.isdigit() else 0
+            if email.strip():
+                entry[3].add(email.strip().lower())
+    return {
+        path: {"NumChanges": commits, "LinesChanged": added + deleted, "LinesNew": added, "NumDevs": len(authors)}
+        for path, (commits, added, deleted, authors) in stats.items()
+    }

@@ -82,8 +82,9 @@ def test_analysis_matches_the_reference(tmp_path):
     """tests/data/analysis/expected holds the output of the original implementation on the same data, except
     for threshold 0, where the original still counted the methods of the cases it leaves out (coverage 1.18)."""
     data = tmp_path / "data"
-    for name in ("arvo-projects", "metrics"):
-        shutil.copytree(ANALYSIS / name, data / name)
+    shutil.copytree(ANALYSIS / "arvo-projects", data / "arvo-projects")
+    for path in (ANALYSIS / "metrics").glob("*.json"):  # stored uncompressed to keep the fixture readable
+        write_json(data / "metrics" / f"{path.stem}.json.gz", read_json(path), indent=None)
 
     states = calculate_results(data)
 

@@ -1,8 +1,8 @@
 """Metric calculation for one extracted ARVO case (repositories/<project>_<localID>/).
 
-Every C/C++ file of the project sources is parsed with libclang. The output data/metrics/<case>.json maps each file
-to its process metrics ("__project_metrics__") and to the product metrics of every function defined in it. The time
-spent on each metric is stored in data/times/<case>.npz (one array of seconds per metric).
+Every C/C++ file of the project sources is parsed with libclang. The output data/metrics/<case>.json.gz maps each
+file to its process metrics ("__project_metrics__") and to the product metrics of every function defined in it. The
+time spent on each metric is stored in data/times/<case>.npz (one array of seconds per metric).
 """
 
 import functools
@@ -236,10 +236,39 @@ def _measure(cursor, timings: dict[str, list[float]]) -> dict[str, int]:
     return values
 
 
+def metrics_path(data_dir: Path, case: str) -> Path:
+    return data_dir / "metrics" / f"{case}.json.gz"
+
+
+def _git_root(path: str, stop: Path) -> str | None:
+    """The nearest directory above `path`, up to `stop`, that holds a git repository."""
+    for parent in Path(path).parents:
+        if (parent / ".git").exists():
+            return str(parent)
+        if parent == stop:
+            return None
+    return None
+
+
+def _process_metrics(files: list[str], stop: Path) -> tuple[dict[str, dict], dict[str, float]]:
+    """Process metrics and the git time spent per file: one history pass per repository, shared by its files."""
+    roots = {path: _git_root(path, stop) for path in files}
+    histories, seconds = {}, {}
+    for root in set(roots.values()) - {None}:
+        started = time.perf_counter()
+        history = project_metrics.repository_history(root)
+        repository_files = [path for path, r in roots.items() if r == root]
+        for path in repository_files:
+            histories[path] = history.get(os.path.relpath(path, root).replace(os.sep, "/"))
+            seconds[path] = (time.perf_counter() - started) / len(repository_files)
+    zero = dict.fromkeys(project_metrics.PROCESS_METRICS, 0)
+    return {path: histories.get(path) or zero for path in files}, seconds
+
+
 def run(instance_dir: Path, llvm_dir: Path, data_dir: Path, *, filter_system_macros: bool = True) -> None:
-    """Compute all metrics of one case unless data/metrics/<case>.json already exists."""
+    """Compute all metrics of one case unless data/metrics/<case>.json.gz already exists."""
     case = instance_dir.name
-    out = data_dir / "metrics" / f"{case}.json"
+    out = metrics_path(data_dir, case)
     if out.exists():
         return
     load_libclang(llvm_dir)
@@ -257,8 +286,10 @@ def run(instance_dir: Path, llvm_dir: Path, data_dir: Path, *, filter_system_mac
         *(arg for d in system_dirs for arg in ("-isystem", d)),
     ]
 
+    files = source_files(instance_dir / case.rpartition("_")[0])
+    histories, git_seconds = _process_metrics(files, Path(os.path.abspath(instance_dir)))
     result, timings, missing = {}, defaultdict(list), {}
-    for path in source_files(instance_dir / case.rpartition("_")[0]):
+    for path in files:
         try:
             include_args, missing[path] = resolve_includes(path)
             tu = parse_file(path, include_args + base_args, filter_system_macros=filter_system_macros)
@@ -267,12 +298,9 @@ def run(instance_dir: Path, llvm_dir: Path, data_dir: Path, *, filter_system_mac
             continue
         if tu is None:
             continue
-        started = time.perf_counter()
-        history = project_metrics.file_history(path)
-        elapsed = time.perf_counter() - started
-        for metric in history:  # one git log yields all four, so each is charged its full cost
-            timings[metric].append(elapsed)
-        functions = result[path] = {"__project_metrics__": history}
+        for metric in project_metrics.PROCESS_METRICS:  # one pass yields all four, so each is charged its share
+            timings[metric].append(git_seconds.get(path, 0.0))
+        functions = result[path] = {"__project_metrics__": histories[path]}
         for cursor in iter_functions(tu, path):
             name = function_name(cursor)
             try:
@@ -282,8 +310,8 @@ def run(instance_dir: Path, llvm_dir: Path, data_dir: Path, *, filter_system_mac
 
     times = data_dir / "times" / f"{case}.npz"
     times.parent.mkdir(parents=True, exist_ok=True)
-    with open(times.with_name(times.name + ".tmp"), "wb") as f:
-        np.savez(f, **{metric: np.asarray(seconds) for metric, seconds in timings.items()})
+    with open(times.with_name(times.name + ".tmp"), "wb") as f:  # float32 keeps ~7 digits, plenty for timings
+        np.savez_compressed(f, **{metric: np.asarray(seconds, dtype=np.float32) for metric, seconds in timings.items()})
     times.with_name(times.name + ".tmp").replace(times)
     if missing := {path: names for path, names in missing.items() if names}:
         write_json(missing_log, missing)

@@ -8,7 +8,7 @@ import pytest
 
 from modules import read_json
 from modules.calculate_metrics import PRODUCT_METRICS, function_name, run
-from modules.metrics.project_metrics import PROCESS_METRICS, file_history
+from modules.metrics.project_metrics import PROCESS_METRICS, repository_history
 
 # fixture in tests/src, metric, expected value for each function in source order
 CASES = [
@@ -154,7 +154,7 @@ def _git_repo(path):
     return git
 
 
-def test_file_history_follows_renames_and_skips_merges(tmp_path):
+def test_repository_history_follows_renames_skips_merges_and_starts_copies_fresh(tmp_path):
     repo = tmp_path / "repo"
     git = _git_repo(repo)
     (repo / "old.c").write_text("a\nb\nc\n")
@@ -169,13 +169,15 @@ def test_file_history_follows_renames_and_skips_merges(tmp_path):
     git("commit", "-qam", "side")  # +1
     git("checkout", "-q", "main")
     git("merge", "-q", "--no-ff", "-m", "merge", "side")  # merge commits are not counted
+    (repo / "copy.c").write_text((repo / "new.c").read_text())
+    git("add", "copy.c")
+    git("commit", "-qm", "copy")  # a copy starts its own history
 
-    assert file_history(str(repo / "new.c")) == {"NumChanges": 4, "LinesChanged": 7, "LinesNew": 6, "NumDevs": 2}
+    history = repository_history(str(repo))
 
-
-def test_file_history_outside_git_is_zero(tmp_path):
-    (tmp_path / "x.c").write_text("int x;\n")
-    assert file_history(str(tmp_path / "x.c")) == dict.fromkeys(PROCESS_METRICS, 0)
+    assert history["new.c"] == {"NumChanges": 4, "LinesChanged": 7, "LinesNew": 6, "NumDevs": 2}
+    assert history["copy.c"] == {"NumChanges": 1, "LinesChanged": 5, "LinesNew": 5, "NumDevs": 1}
+    assert "old.c" not in history
 
 
 def test_run_writes_metrics_timings_and_missing_includes(llvm_dir, tmp_path):
@@ -197,7 +199,8 @@ def test_run_writes_metrics_timings_and_missing_includes(llvm_dir, tmp_path):
 
     run(case, llvm_dir, data)
 
-    functions = read_json(data / "metrics" / "demo_1.json")[str(source)]
+    files = read_json(data / "metrics" / "demo_1.json.gz")
+    functions = files[str(source)]
     assert functions["__project_metrics__"] == dict.fromkeys(PROCESS_METRICS, 0)
     assert set(functions["walk(handle)"]) == set(PRODUCT_METRICS)
     assert functions["walk(handle)"]["number of pointer arithmetic"] == 1  # api.h was found through private.h

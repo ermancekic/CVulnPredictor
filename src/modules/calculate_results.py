@@ -184,7 +184,12 @@ def iter_methods(metrics: dict):
                 yield code_path, signature, process | values
 
 
-def _scan_case(path: Path, vulnerability) -> tuple[str, int, dict[str, Counter], dict[str, int] | None]:
+def metrics_files(data_dir: Path) -> dict[str, Path]:
+    """Case name -> metrics file, for every case in data/metrics."""
+    return {path.name.removesuffix(".json.gz"): path for path in sorted((data_dir / "metrics").glob("*.json.gz"))}
+
+
+def _scan_case(path: Path, vulnerability) -> tuple[int, dict[str, Counter], dict[str, int] | None]:
     """Number of functions, per-metric value histograms and, if found, the vulnerable function's metric values.
 
     When several functions match the vulnerability, each metric takes the highest value among them.
@@ -197,7 +202,7 @@ def _scan_case(path: Path, vulnerability) -> tuple[str, int, dict[str, Counter],
         if vulnerability is not None and _is_vulnerable(code_path, signature, vulnerability):
             matches.append(values)
     vulnerable = {m: max(v[m] for v in matches if m in v) for m in set().union(*matches)} if matches else None
-    return path.stem, methods, histograms, vulnerable
+    return methods, histograms, vulnerable
 
 
 # --- Threshold sweep -----------------------------------------------------------------------------------------------
@@ -365,16 +370,20 @@ def plot_overlap(overlap: dict, path: Path) -> None:
 # --- Pipeline entry points -----------------------------------------------------------------------------------------
 
 
-def calculate_results(data_dir: Path, steps: dict[str, int] = THRESHOLD_STEPS) -> dict:
-    """Analyse data/metrics against data/arvo-projects and write everything to data/general/."""
+def calculate_results(data_dir: Path, steps: dict[str, int] = THRESHOLD_STEPS, workers: int | None = None) -> dict:
+    """Analyse data/metrics against data/arvo-projects and write everything to data/general/.
+
+    Each of the `workers` processes holds one decompressed metrics file at a time.
+    """
     general = data_dir / "general"
     vulnerabilities = load_vulnerabilities(data_dir / "arvo-projects")
-    paths = sorted((data_dir / "metrics").glob("*.json"))
-    with ProcessPoolExecutor() as pool:
-        scans = list(pool.map(_scan_case, paths, [vulnerabilities.get(p.stem) for p in paths], chunksize=16))
+    files = metrics_files(data_dir)
+    with ProcessPoolExecutor(workers) as pool:
+        scans = pool.map(_scan_case, files.values(), [vulnerabilities.get(case) for case in files], chunksize=4)
+        scans = list(zip(files, scans, strict=True))
 
     total_methods, histograms, vulnerable, with_values = 0, defaultdict(Counter), {}, Counter()
-    for case, methods, case_histograms, values in scans:
+    for case, (methods, case_histograms, values) in scans:
         if case in vulnerabilities:
             with_values.update(case_histograms.keys())
             if methods and values is None:

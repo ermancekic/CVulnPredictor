@@ -50,14 +50,17 @@ The predicate of a control statement is the condition of `if`, `while`, `switch`
 - **Number of variables in control predicates**: distinct variables (locals, parameters, fields) referenced in
   predicates.
 
-## Process metrics (file level, from `git log --follow --no-merges --numstat`)
+## Process metrics (file level, from git)
 
-- **NumChanges**: commits that modified the file, followed across renames.
-- **LinesChanged**: lines added plus deleted over these commits (binary diffs count 0).
-- **LinesNew**: lines added over these commits.
-- **NumDevs**: distinct author e-mail addresses.
+- **NumChanges**: commits that changed the file.
+- **LinesChanged**: lines added plus deleted by these commits (binary diffs count 0).
+- **LinesNew**: lines added by these commits.
+- **NumDevs**: distinct author e-mail addresses of these commits.
 
-All four come from one `git log` per file; its duration is recorded as the computation time of each of them.
+Merge commits are skipped and renames are followed, so a file's history includes the commits made under its earlier
+names; a file created as a copy of another one starts its history when it was created. All four come from one
+`git log --numstat` pass per repository, whose duration is shared out over the repository's files and recorded as
+the computation time of each of the four.
 
 ## System-macro filter
 

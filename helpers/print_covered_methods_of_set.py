@@ -15,7 +15,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))  # helpers run as plain scripts
 
 from modules import DATA_DIR, ROOT, read_json, write_json
-from modules.calculate_results import SCORES, best_thresholds, iter_methods, load_vulnerabilities
+from modules.calculate_results import SCORES, best_thresholds, iter_methods, load_vulnerabilities, metrics_files
 
 
 def _count(path: Path, order: list[str], thresholds: dict[str, int]) -> tuple[Counter, Counter]:
@@ -42,7 +42,7 @@ def main() -> None:
     excluded = set(load_vulnerabilities(DATA_DIR / "arvo-projects")) - set(
         read_json(general / "vulnerable_functions.json")
     )
-    paths = [p for p in sorted((DATA_DIR / "metrics").glob("*.json")) if p.stem not in excluded]
+    paths = [path for case, path in metrics_files(DATA_DIR).items() if case not in excluded]
 
     flagged, first = Counter(), Counter()
     with ProcessPoolExecutor() as pool:
