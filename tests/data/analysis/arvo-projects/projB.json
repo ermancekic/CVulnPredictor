@@ -1,0 +1,42 @@
+[
+ {
+  "localID": 10,
+  "location": {
+   "file": "/projB/lib/x.c",
+   "function": "decode"
+  },
+  "crash_type": "x",
+  "crash_output": "",
+  "severity": "Medium"
+ },
+ {
+  "localID": 11,
+  "location": {
+   "file": "/projB/lib/nometrics.c",
+   "function": "f"
+  },
+  "crash_type": "x",
+  "crash_output": "",
+  "severity": "Medium"
+ },
+ {
+  "localID": 12,
+  "location": {
+   "file": "/projB/lib/z.c",
+   "function": "gone"
+  },
+  "crash_type": "x",
+  "crash_output": "",
+  "severity": "Medium"
+ },
+ {
+  "localID": 13,
+  "location": {
+   "file": "/projB/lib/w.c",
+   "function": "loop_body(int)"
+  },
+  "crash_type": "x",
+  "crash_output": "",
+  "severity": "Medium"
+ }
+]

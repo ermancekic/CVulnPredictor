@@ -1,0 +1,62 @@
+[
+ {
+  "localID": 1,
+  "location": {
+   "file": "/projA/src/a.c",
+   "function": "parse_header"
+  },
+  "crash_type": "x",
+  "crash_output": "",
+  "severity": "Medium"
+ },
+ {
+  "localID": 2,
+  "location": {
+   "file": "/projA/src/b.cpp",
+   "function": "ns::Foo::bar(int, char*)"
+  },
+  "crash_type": "x",
+  "crash_output": "",
+  "severity": "Medium"
+ },
+ {
+  "localID": 3,
+  "location": {
+   "file": "/projA/src/missing.c",
+   "function": "nothere"
+  },
+  "crash_type": "x",
+  "crash_output": "",
+  "severity": "Medium"
+ },
+ {
+  "localID": 4,
+  "location": {
+   "file": "/projA/../projA/src/c.cpp",
+   "function": "operator<<(std::ostream&, int)"
+  },
+  "crash_type": "x",
+  "crash_output": "",
+  "severity": "Medium"
+ },
+ {
+  "localID": 5,
+  "location": {
+   "file": "/projA/src/t.cpp",
+   "function": "Visit<arrow::Int8Type>(int)"
+  },
+  "crash_type": "x",
+  "crash_output": "",
+  "severity": "Medium"
+ },
+ {
+  "localID": 6,
+  "location": {
+   "file": "/projA/src/d.c",
+   "function": ""
+  },
+  "crash_type": "x",
+  "crash_output": "",
+  "severity": "Medium"
+ }
+]

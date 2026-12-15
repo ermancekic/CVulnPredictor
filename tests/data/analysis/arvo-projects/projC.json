@@ -1,0 +1,12 @@
+[
+ {
+  "localID": 20,
+  "location": {
+   "file": "/projC/s/q.c",
+   "function": "qfun"
+  },
+  "crash_type": "x",
+  "crash_output": "",
+  "severity": "Medium"
+ }
+]
