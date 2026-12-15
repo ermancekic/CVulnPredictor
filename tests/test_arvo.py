@@ -1,5 +1,7 @@
+import contextlib
 import os
 import sqlite3
+import tarfile
 
 import pytest
 
@@ -79,7 +81,22 @@ def test_export_writes_one_file_per_project(tmp_path):
     }
 
 
-def test_extraction_compiles_copies_without_binaries_and_skips_finished_cases(monkeypatch, tmp_path):
+@pytest.fixture
+def fake_docker(monkeypatch, tmp_path):
+    """Install a shell script as `docker` whose case statement starts with `cases`."""
+
+    def install(cases):
+        docker = tmp_path / "bin" / "docker"
+        docker.parent.mkdir()
+        docker.write_text(f'#!/bin/sh\necho "$@" >> "{tmp_path / "docker.log"}"\ncase "$1" in\n{cases}\nesac\n')
+        docker.chmod(0o755)
+        monkeypatch.setenv("PATH", f"{docker.parent}{os.pathsep}{os.environ['PATH']}")
+        return tmp_path / "docker.log"
+
+    return install
+
+
+def test_extraction_compiles_copies_without_binaries_and_skips_finished_cases(monkeypatch, fake_docker, tmp_path):
     image = tmp_path / "image"  # file system of a fake ARVO image
     (image / "src" / "aac" / ".git").mkdir(parents=True)
     (image / "src" / "aac" / "a.c").write_text("int a;\n")
@@ -90,21 +107,12 @@ def test_extraction_compiles_copies_without_binaries_and_skips_finished_cases(mo
     (image / "usr" / "include" / "stdio.h").write_text("int printf(const char *, ...);\n")
     (image / "work").mkdir()
     (image / "work" / "config.h").write_text("#define HAVE_X 1\n")
-    log, limited = tmp_path / "docker.log", tmp_path / "rate-limited"
-    docker = tmp_path / "bin" / "docker"
-    docker.parent.mkdir()
-    docker.write_text(
-        f"""#!/bin/sh
-echo "$@" >> "{log}"
-case "$1" in
+    limited = tmp_path / "rate-limited"
+    log = fake_docker(f"""
   pull) [ -e "{limited}" ] || {{ touch "{limited}"; echo "toomanyrequests: pull rate limit" >&2; exit 1; }} ;;
   create) echo c0ffee ;;
-  cp) path="${{2#*:}}"; COPYFILE_DISABLE=1 tar -C "{image}$(dirname "$path")" -cf - "$(basename "$path")" ;;
-esac
-"""
-    )
-    docker.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{docker.parent}{os.pathsep}{os.environ['PATH']}")
+  wait) echo 0 ;;
+  cp) path="${{2#*:}}"; COPYFILE_DISABLE=1 tar -C "{image}$(dirname "$path")" -cf - "$(basename "$path")" ;;""")
     monkeypatch.setattr(get_projects.time, "sleep", lambda seconds: None)
     repositories = tmp_path / "repositories"
     (repositories / "aac_7" / "partial").mkdir(parents=True)  # leftover of an interrupted run
@@ -115,7 +123,8 @@ esac
         "pull -q n132/arvo:7-vul",  # rate limited, so it is pulled again
         "pull -q n132/arvo:7-vul",
         "create n132/arvo:7-vul bash -lc arvo compile",
-        "start -a c0ffee",
+        "start c0ffee",
+        "wait c0ffee",
         "cp c0ffee:/src/aac -",
         "cp c0ffee:/usr/include -",
         "cp c0ffee:/work -",
@@ -134,3 +143,32 @@ esac
     log.write_text("")
     get_projects.extract("aac", 7, repositories)
     assert log.read_text() == ""  # finished cases are not touched again
+
+
+def test_missing_folder_is_no_error(fake_docker, tmp_path):
+    fake_docker("""
+  create) echo c0ffee ;;
+  wait) echo 1 ;;
+  cp) echo "Error response from daemon: Could not find the file $2 in container c0ffee" >&2; exit 1 ;;""")
+    case = get_projects.extract("aac", 7, tmp_path)
+    marker = read_json(case / get_projects.MARKER)
+    assert marker["compiled"] is False
+    assert not any(marker["copied"].values())
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        'wait) exit 130 ;; cp) tar -C "{0}" -cf - a.c ;;',  # Ctrl+C while the case is compiled
+        'wait) echo 0 ;; cp) tar -C "{0}" -cf - a.c; echo "unexpected EOF" >&2; exit 1 ;;',  # breaks off between files
+        'wait) echo 0 ;; cp) tar -C "{0}" -cf - a.c | head -c 3000 ;;',  # breaks off within a file
+        'wait) echo 0 ;; cp) echo "Cannot connect to the Docker daemon" >&2; exit 1 ;;',
+    ],
+)
+def test_interrupted_extraction_is_not_marked_as_finished(fake_docker, tmp_path, broken):
+    (tmp_path / "a.c").write_text("int a;\n" * 1000)
+    log = fake_docker("create) echo c0ffee ;; " + broken.format(tmp_path))
+    with contextlib.suppress(tarfile.ReadError):  # main.py logs it and goes on with the next case
+        get_projects.extract("aac", 7, tmp_path)
+    assert not (tmp_path / "aac_7" / get_projects.MARKER).exists()
+    assert log.read_text().splitlines()[-2:] == ["rm -f -v c0ffee", "rmi -f n132/arvo:7-vul"]

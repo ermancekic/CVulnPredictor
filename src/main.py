@@ -71,7 +71,7 @@ def process_cases(cases, llvm_dir: Path, workers: int, *, filter_system_macros: 
         case_dir = REPOSITORIES_DIR / f"{project}_{local_id}"
         try:
             get_projects.extract(project, local_id, REPOSITORIES_DIR)
-            if (case_dir / project).is_dir():
+            if (case_dir / get_projects.MARKER).exists():
                 pool.submit(
                     calculate_metrics.run, case_dir, llvm_dir, DATA_DIR, filter_system_macros=filter_system_macros
                 ).result()

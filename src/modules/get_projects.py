@@ -35,13 +35,18 @@ def _pull(image: str) -> None:
 
 
 def _copy(container: str, source: str, dest: Path) -> bool:
-    """Copy `source` out of the container into `dest`, skipping binaries outside of .git."""
+    """Copy `source` out of the container into `dest`, skipping binaries outside of .git; False if it is missing.
+
+    A copy that breaks off raises, so that an incomplete case is never taken for a finished one.
+    """
+    received = False
     with subprocess.Popen(
-        ["docker", "cp", f"{container}:{source}", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        ["docker", "cp", f"{container}:{source}", "-"], stdout=subprocess.PIPE, stderr=subprocess.PIPE
     ) as cp:
         try:
             with tarfile.open(fileobj=cp.stdout, mode="r|") as archive:
                 for member in archive:
+                    received = True
                     try:
                         member = tarfile.data_filter(member, str(dest))  # no absolute paths or links out of dest
                     except tarfile.FilterError:
@@ -61,9 +66,13 @@ def _copy(container: str, source: str, dest: Path) -> bool:
                     with open(target, "wb") as out:
                         out.write(head)
                         shutil.copyfileobj(data, out)
-        except tarfile.ReadError:
-            pass  # empty stream: the path does not exist in the image
+        except tarfile.ReadError:  # an empty stream is explained by docker's error message
+            if received:
+                raise
         cp.stdout.read()  # drain the tail so docker can exit
+        error = cp.stderr.read().decode(errors="replace")
+    if cp.returncode and "Could not find the file" not in error:
+        raise subprocess.CalledProcessError(cp.returncode, cp.args, stderr=error)
     return cp.returncode == 0
 
 
@@ -78,11 +87,15 @@ def extract(project: str, local_id: int, repositories_dir: Path) -> Path:
     try:
         _pull(image)
         container = _docker("create", image, "bash", "-lc", "arvo compile").stdout.strip()
-        compiled = _docker("start", "-a", container, check=False).returncode == 0
+        _docker("start", container)
+        # not `start -a`: on Ctrl+C that reports success while the container is still compiling; `wait` fails
+        compiled = _docker("wait", container).stdout.strip() == "0"
         if not compiled:
             logging.warning("%s: 'arvo compile' failed, copying the sources anyway", image)
         dest.mkdir(parents=True)
         copied = {source: _copy(container, source, dest) for source in (f"/src/{project}", "/usr/include", "/work")}
+        if not copied[f"/src/{project}"]:
+            logging.warning("%s has no /src/%s", image, project)
         write_json(dest / MARKER, {"image": image, "compiled": compiled, "copied": copied})
     except subprocess.CalledProcessError as e:
         logging.error("%s: %s failed: %s", image, " ".join(e.cmd), (e.stderr or "").strip())
