@@ -74,6 +74,15 @@ CASES = [
         "maximum nesting level of control structures",
         [0, 1, 2, 3, 2, 1, 3, 4, 3],
     ),
+    # conditions that begin with a system macro are hidden (before, the body took their place: [1, 3, 0], [1, 3, 1]
+    # and [2, 1, 2])
+    ("system_macro_conditions.c", "number of if structures without else", [0, 1, 0]),
+    ("system_macro_conditions.c", "maximum nesting level of control structures", [1, 1, 1]),
+    ("system_macro_conditions.c", "number of variables involved in control predicates", [0, 0, 0]),
+    # if (T *p = f()) and if (init; condition) (before, the declaration shifted then and else)
+    ("condition_declarations.cpp", "number of if structures without else", [1, 1, 1, 0]),
+    ("condition_declarations.cpp", "maximum nesting level of control structures", [1, 2, 1, 1]),
+    ("condition_declarations.cpp", "number of variables involved in control predicates", [1, 1, 1, 3]),
 ]
 
 

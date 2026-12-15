@@ -121,12 +121,31 @@ def _referenced_variables(cursor, references=_REFERENCES, variables=_VARIABLES) 
     ]
 
 
+def _parts(cursor) -> list:
+    """The children of a control statement by position, None where the system-macro filter hides one.
+
+    The init statement of a C++17 `if (init; condition)` is left out.
+    """
+    index = getattr(cursor.translation_unit, "system_macro_filter", None)
+    nodes = list(cursor.get_children())
+    if cursor.kind == CursorKind.IF_STMT and nodes and nodes[0].kind == CursorKind.DECL_STMT:
+        del nodes[0]
+    return [None if index is not None and _ignored(node, index) else node for node in nodes]
+
+
+def _branches(cursor) -> list:
+    """[then] or [then, else] of an if statement, None where the system-macro filter hides one."""
+    parts = _parts(cursor)
+    declares = parts and parts[0] is not None and parts[0].kind == CursorKind.VAR_DECL
+    return parts[2:] if declares else parts[1:]  # `if (T *p = f())` has the declaration and its test as children
+
+
 def _condition(cursor):
-    nodes = children(cursor)
+    nodes = _parts(cursor)
     if cursor.kind == CursorKind.FOR_STMT and (semicolons := _for_header_semicolons(cursor)):
         # libclang omits empty for-clauses, so the condition is not always the second child
         first, second = semicolons
-        return next((node for node in nodes if first < node.extent.start.offset < second), None)
+        return next((node for node in nodes if node and first < node.extent.start.offset < second), None)
     index = _CONDITION_INDEX[cursor.kind]
     return nodes[index] if len(nodes) > index else None
 
@@ -302,16 +321,13 @@ def calculate_maximum_nesting_level_of_control_structures(cursor) -> int:
     deepest, stack = 0, [(cursor, 0)]
     while stack:
         node, depth = stack.pop()
-        nodes = children(node)
         if node.kind in CONTROL_KINDS:
             depth += 1
             deepest = max(deepest, depth)
-        if node.kind == CursorKind.IF_STMT:
-            condition_and_then, otherwise = nodes[:2], nodes[2:3]
-            stack.extend((child, depth) for child in condition_and_then)
-            stack.extend((child, depth - (child.kind == CursorKind.IF_STMT)) for child in otherwise)
-        else:
-            stack.extend((child, depth) for child in nodes)
+        otherwise = _branches(node)[1:] if node.kind == CursorKind.IF_STMT else []
+        stack.extend(
+            (child, depth - (child.kind == CursorKind.IF_STMT and child in otherwise)) for child in children(node)
+        )
     return deepest
 
 
@@ -333,7 +349,7 @@ def calculate_maximum_of_data_dependent_control_structures(cursor) -> int:
 
 
 def calculate_number_of_if_structures_without_else(cursor) -> int:
-    return sum(node.kind == CursorKind.IF_STMT and len(children(node)) < 3 for node in _walk(cursor))
+    return sum(node.kind == CursorKind.IF_STMT and len(_branches(node)) < 2 for node in _walk(cursor))
 
 
 def calculate_number_of_variables_involved_in_control_predicates(cursor) -> int:
