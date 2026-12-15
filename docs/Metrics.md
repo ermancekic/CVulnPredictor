@@ -58,9 +58,10 @@ The predicate of a control statement is the condition of `if`, `while`, `switch`
 - **NumDevs**: distinct author e-mail addresses of these commits.
 
 Merge commits are skipped and renames are followed, so a file's history includes the commits made under its earlier
-names; a file created as a copy of another one starts its history when it was created. All four come from one
-`git log --numstat` pass per repository, whose duration is shared out over the repository's files and recorded as
-the computation time of each of the four.
+names; a file created as a copy of another one starts its history when it was created, and a file renamed to the name
+of a deleted one does not inherit the deleted file's history. All four come from one `git log --numstat` pass per
+repository, whose duration is shared out over the repository's files and recorded as the computation time of each of
+the four.
 
 ## System-macro filter
 

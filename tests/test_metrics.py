@@ -189,6 +189,25 @@ def test_repository_history_follows_renames_skips_merges_and_starts_copies_fresh
     assert "old.c" not in history
 
 
+def test_renamed_file_does_not_inherit_the_history_of_a_deleted_file(tmp_path):
+    repo = tmp_path / "repo"
+    git = _git_repo(repo)
+    (repo / "b.c").write_text("first\nfile\n")
+    git("add", "b.c")
+    git("commit", "-qm", "add b")
+    (repo / "a.c").write_text("1\n2\n3\n")
+    git("add", "a.c")
+    git("commit", "-qm", "add a")
+    git("rm", "-q", "b.c")
+    git("commit", "-qm", "drop b")
+    git("mv", "a.c", "b.c")
+    git("commit", "-qm", "a becomes b")
+
+    assert repository_history(str(repo)) == {
+        "b.c": {"NumChanges": 2, "LinesChanged": 3, "LinesNew": 3, "NumDevs": 1}  # add a, a becomes b
+    }
+
+
 def test_headers_are_found_like_in_the_build_of_the_image(llvm_dir, tmp_path):
     case = tmp_path / "demo_1"
     files = {
