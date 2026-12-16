@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 from matplotlib.figure import Figure
 
-from . import read_json, write_json
+from . import budget_ranking, read_json, write_json
 from .metrics.project_metrics import PROCESS_METRICS
 
 # Threshold increment per metric for the sweep (below the first one, sweep_thresholds adds 1, 2, 5, 10, 20, ...).
@@ -206,20 +206,30 @@ def metrics_files(data_dir: Path) -> dict[str, Path]:
     return {path.name.removesuffix(".json.gz"): path for path in sorted((data_dir / "metrics").glob("*.json.gz"))}
 
 
-def _scan_case(path: Path, vulnerability) -> tuple[int, dict[str, Counter], dict[str, int] | None]:
-    """Number of functions, per-metric value histograms and, if found, the vulnerable function's metric values.
+def scan_case(path: Path, vulnerability) -> tuple[int, dict[str, Counter], dict[str, int] | None, dict | None]:
+    """Number of functions, per-metric value histograms and, if found, the vulnerable function's metric values and its
+    place in the ranking by each metric (see budget_ranking.evaluate).
 
     When several functions match the vulnerability, each metric takes the highest value among them.
     """
-    methods, histograms, matches = 0, defaultdict(Counter), []
+    methods, lines, histograms, line_histograms, matches = 0, 0, defaultdict(Counter), defaultdict(Counter), []
     for code_path, signature, values in iter_methods(read_json(path)):
+        size = max(values.get(budget_ranking.BASELINE, 1), 1)
         methods += 1
+        lines += size
         for metric, value in values.items():
             histograms[metric][value] += 1
+            line_histograms[metric][value] += size
         if vulnerability is not None and _is_vulnerable(code_path, signature, vulnerability):
             matches.append(values)
-    vulnerable = {m: max(v[m] for v in matches if m in v) for m in set().union(*matches)} if matches else None
-    return methods, histograms, vulnerable
+    if not matches:
+        return methods, histograms, None, None
+    vulnerable = {m: max(v[m] for v in matches if m in v) for m in set().union(*matches)}
+    place = {
+        "functions": (methods, budget_ranking.positions(histograms, methods, vulnerable)),
+        "lines": (lines, budget_ranking.positions(line_histograms, lines, vulnerable)),
+    }
+    return methods, histograms, vulnerable, place
 
 
 # --- Threshold sweep -----------------------------------------------------------------------------------------------
@@ -414,55 +424,74 @@ def plot_overlap(overlap: dict, path: Path) -> None:
 # --- Pipeline entry points -----------------------------------------------------------------------------------------
 
 
-def calculate_results(data_dir: Path, steps: dict[str, int] = THRESHOLD_STEPS, workers: int | None = None) -> dict:
+class Analysis:
+    """Results of the cases added so far. Adding one case at a time keeps the full dataset out of memory and lets the
+    live view (see live.py) write interim results."""
+
+    def __init__(self, vulnerabilities: dict[str, tuple], steps: dict[str, int] = THRESHOLD_STEPS):
+        self.vulnerabilities, self.steps = vulnerabilities, steps
+        self.total_methods, self.histograms = 0, defaultdict(Counter)
+        self.vulnerable, self.places = {}, {}  # case -> metric values and ranking of its vulnerable function
+        self.with_values = Counter()  # metric -> cases with a known vulnerability that have values for it
+
+    def add(self, case: str, scan: tuple) -> None:
+        """Add the result of scan_case for one case."""
+        methods, histograms, values, place = scan
+        if case in self.vulnerabilities:
+            self.with_values.update(histograms.keys())
+            if methods and values is None:
+                return  # vulnerable function not found: the whole case leaves the analysis
+        self.total_methods += methods
+        for metric, histogram in histograms.items():
+            self.histograms[metric].update(histogram)
+        if values is not None:
+            self.vulnerable[case], self.places[case] = values, place
+
+    def write(self, general: Path, *, plots: bool = True) -> dict:
+        """Write all result files to `general` and return the contents of result_states.json."""
+        states = {}
+        for metric, step in self.steps.items():
+            values = [v[metric] for v in self.vulnerable.values() if metric in v]
+            if rows := sweep(self.histograms[metric], values, step, self.total_methods):
+                states[metric] = rows
+        found = Counter(metric for values in self.vulnerable.values() for metric in values)
+        deleted = {m: self.with_values[m] - found[m] for m in self.steps if m in self.with_values}
+
+        write_json(general / "result_states.json", states)
+        write_json(general / "methods_total.json", {"total_methods": self.total_methods})
+        write_json(general / "deleted_vulns.json", deleted)
+        write_json(general / "vulnerable_functions.json", self.vulnerable)
+        if self.places:
+            ranking = budget_ranking.evaluate(self.places, [metric for metric in self.steps if self.histograms[metric]])
+            write_json(general / "budget_ranking.json", ranking, indent=None)
+        highest_lift, highest_f = highest_scores(states)
+        write_json(general / "highest_lift.json", highest_lift)
+        write_json(general / "highest_f_scores.json", highest_f)
+        for score in SCORES:
+            product = {m: t for m, t in best_thresholds(states, score).items() if m not in PROCESS_METRICS}
+            overlap = overlap_matrix(found_by_metric(self.vulnerable, product))
+            write_json(general / f"overlap_matrix_{score}.json", overlap)
+            if plots and overlap["metrics"]:
+                plot_overlap(overlap, general / "plots" / f"overlap_matrix_{score}.png")
+        if plots:
+            logging.info("%d plots written to %s", plot_graphs(states, general / "plots"), general / "plots")
+        return states
+
+
+def calculate_results(data_dir: Path, workers: int | None = None) -> dict:
     """Analyse data/metrics against data/arvo-projects and write everything to data/general/.
 
     Each of the `workers` processes holds one decompressed metrics file at a time.
     """
-    general = data_dir / "general"
-    vulnerabilities = load_vulnerabilities(data_dir / "arvo-projects")
+    analysis = Analysis(load_vulnerabilities(data_dir / "arvo-projects"))
     files = metrics_files(data_dir)
     with ProcessPoolExecutor(workers) as pool:
-        scans = pool.map(_scan_case, files.values(), [vulnerabilities.get(case) for case in files], chunksize=4)
-        scans = list(zip(files, scans, strict=True))
-
-    total_methods, histograms, vulnerable, with_values = 0, defaultdict(Counter), {}, Counter()
-    for case, (methods, case_histograms, values) in scans:
-        if case in vulnerabilities:
-            with_values.update(case_histograms.keys())
-            if methods and values is None:
-                continue  # vulnerable function not found: the whole case leaves the analysis
-        total_methods += methods
-        for metric, histogram in case_histograms.items():
-            histograms[metric].update(histogram)
-        if values is not None:
-            vulnerable[case] = values
-
-    states = {}
-    for metric, step in steps.items():
-        if rows := sweep(
-            histograms[metric], [v[metric] for v in vulnerable.values() if metric in v], step, total_methods
-        ):
-            states[metric] = rows
-    found = Counter(metric for values in vulnerable.values() for metric in values)
-    logging.info("%d of %d vulnerabilities found in %d methods", len(vulnerable), len(vulnerabilities), total_methods)
-
-    write_json(general / "result_states.json", states)
-    write_json(general / "methods_total.json", {"total_methods": total_methods})
-    write_json(general / "deleted_vulns.json", {m: with_values[m] - found[m] for m in steps if m in with_values})
-    write_json(general / "vulnerable_functions.json", vulnerable)
-    highest_lift, highest_f = highest_scores(states)
-    write_json(general / "highest_lift.json", highest_lift)
-    write_json(general / "highest_f_scores.json", highest_f)
-    for score in SCORES:
-        product = {m: t for m, t in best_thresholds(states, score).items() if m not in PROCESS_METRICS}
-        overlap = overlap_matrix(found_by_metric(vulnerable, product))
-        write_json(general / f"overlap_matrix_{score}.json", overlap)
-        if overlap["metrics"]:
-            plot_overlap(overlap, general / "plots" / f"overlap_matrix_{score}.png")
-    plotted = plot_graphs(states, general / "plots")
-    logging.info("Results and %d plots written to %s", plotted, general)
-    return states
+        scans = pool.map(scan_case, files.values(), map(analysis.vulnerabilities.get, files), chunksize=4)
+        for case, scan in zip(files, scans, strict=True):
+            analysis.add(case, scan)
+    found, methods = len(analysis.vulnerable), analysis.total_methods
+    logging.info("%d vulnerable functions found in %d cases with %d functions", found, len(files), methods)
+    return analysis.write(data_dir / "general")
 
 
 def calculate_time_stats(times_dir: Path, out_path: Path) -> dict:

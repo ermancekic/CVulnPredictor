@@ -88,6 +88,20 @@ names; a file created as a copy of another one starts its history when it was cr
 of a deleted one does not inherit the deleted file's history. All of them come from one `git log --numstat` pass per
 repository, whose duration is shared out over the repository's files and recorded as the computation time of each.
 
+## Budget ranking
+
+The main comparison gives every metric the same budget: a share of the functions of a case, or of its lines of code,
+spent from the highest value down. It needs no threshold, so none is fitted to the data it is judged on.
+
+- Functions with the same value are taken in random order, and those without a value last. A metric without
+  information thus equals random choice, which finds x% of the vulnerabilities in x% of the functions.
+- The cases of a project are averaged first, then the projects, so that each project counts the same.
+- The 95% intervals come from 2,000 bootstrap samples of the projects. The difference to lines of code is calculated
+  within each sample. With 31 metrics compared, about one is marked as different by chance at any budget.
+- With lines of code as the budget, a long function costs more than a short one.
+
+A vulnerability is the function in which the fuzzer crashed, which is not always the one with the mistake.
+
 ## Scores
 
 A metric flags every function whose value reaches a threshold. Lift is the share of vulnerabilities found divided by
