@@ -105,6 +105,129 @@ def test_product_metric(functions, fixture, metric, expected):
     assert [PRODUCT_METRICS[metric](f) for f in functions(fixture)] == expected
 
 
+# Code that real projects contain and the fixtures above do not: suffix, source, expected values of its last function
+SNIPPETS = {
+    "macro from another file before the function": (
+        ".c",
+        '#include "defs.h"\nLOCAL int f(int a) { return a + 1; }',
+        {"lines of code": 1, "halstead volume": 40},
+    ),
+    "macro from the same file before the function": (
+        ".c",
+        "#define PRIVATE static\nint other(int a) { return a * 2 + a; }\nPRIVATE int f(int a) { return a + 1; }",
+        {"lines of code": 1, "halstead volume": 40},
+    ),
+    "macro from another file before a pointer operation": (
+        ".c",
+        '#include "defs.h"\nint f(void) { GLOBAL(p)++; return GLOBAL(p)->n + *GLOBAL(q); }',
+        {"number of pointer arithmetic": 3},
+    ),
+    "pointer operation inside a macro": (
+        ".c",
+        "#define NEXT(p) (*(p)++)\nint f(int *p) { return NEXT(p); }",
+        {"number of pointer arithmetic": 2},
+    ),
+    "malloc converted to another pointer type": (
+        ".c",
+        "#include <stdlib.h>\nchar *f(size_t n) { char *p = malloc(n); return p; }",
+        {"number of memory function calls": 1, "number of called functions": 1},
+    ),
+    "argument of a converted system call": (
+        ".c",
+        "#include <string.h>\nint f(const char **s, int i) { int n = strlen(s[i]); return n; }",
+        {"number of array accesses": 1, "number of called functions": 1},
+    ),
+    "member of a system type": (
+        ".c",
+        "#include <sys/uio.h>\nint f(struct iovec *v, int i) { v[i].iov_len = 0; return v->iov_len + i; }",
+        {"number of array accesses": 1, "number of integer arithmetic": 1, "number of pointer arithmetic": 0},
+    ),
+    "variable of the system": (
+        ".c",
+        "#include <unistd.h>\nvoid g(char *);\nvoid f(int n) { g(optarg); g(optarg + n); }",
+        {
+            "number of callee parameter variables": 1,
+            "number of pointer arithmetic": 1,
+            "number of variables involved in pointer arithmetic": 0,
+        },
+    ),
+    "values hidden in the type or in P()": (
+        ".cpp",
+        "struct P { int x, y; };\ntemplate <int N> struct Vec { int v[N]; };\n"
+        "void f() { P p = P(); auto q = P(); Vec<4> v; char(*r)[10]; int a = 0; decltype(a) b; __typeof__(a) c; }",
+        {"number of uninitialized variables": 4},  # v, r, b and c
+    ),
+    "loop variable in a template": (
+        ".cpp",
+        "template <class T> int f(const T &v) { int s = 0; for (int x : v) s += x; return s; }",
+        {"number of uninitialized variables": 0},
+    ),
+    "thread-local variables": (
+        ".cpp",
+        "void f() { thread_local int x; thread_local char b[4]; }",
+        {"number of uninitialized variables": 0, "number of local arrays": 0},
+    ),
+    "pointer plus a system constant": (
+        ".c",
+        "#include <stdio.h>\nchar *f(char *buf) { buf += BUFSIZ; return buf + BUFSIZ; }",
+        {"number of integer arithmetic": 0, "number of pointer arithmetic": 2},
+    ),
+    "calls through function pointers": (
+        ".c",
+        "#include <stdlib.h>\nstruct z { void *(*zalloc)(void *, int); void (*zfree)(void *, void *); void *o; };\n"
+        "void f(struct z *s) { void *p = (*s->zalloc)(s->o, 1); (*s->zfree)(s->o, p); (free)(p); }",
+        {"number of memory function calls": 3, "number of called functions": 3},
+    ),
+    "calls that depend on a template type": (
+        ".cpp",
+        "#include <stdlib.h>\n#include <string.h>\ntemplate <class T> void helper(T *);\n"
+        "template <class T> void f(T *q, T *p, int n) { memcpy(q, p, n * sizeof(T)); helper(p); free(q); T t = T(n); }",
+        {"number of memory function calls": 2, "number of called functions": 3},
+    ),
+    "a ?: b": (
+        ".c",
+        "int f(int *p, int i, int b) { return p[i + 1] ?: b; }",
+        {
+            "number of array accesses": 1,
+            "number of integer arithmetic": 1,
+            "cognitive complexity": 1,
+            "cyclomatic complexity": 2,
+        },
+    ),
+    "recursion of a template": (
+        ".cpp",
+        "template <class T> T f(T n) { return n <= 1 ? 1 : n * f(n - 1); }",
+        {"cognitive complexity": 2},
+    ),
+    "else with a system macro only": (
+        ".c",
+        "#include <assert.h>\nvoid g(int);\nvoid f(int x) { if (x) g(1); else assert(x); }",
+        {"cognitive complexity": 2, "number of if structures without else": 0},
+    ),
+    "names of memory functions": (
+        ".c",
+        "void bzero(void *, unsigned long), *uprv_malloc_68(int), vorbis_free(void *); int bitmap_is_free(int);\n"
+        "void f(void *p) { bzero(p, 8); uprv_malloc_68(8); vorbis_free(p); bitmap_is_free(1); }",
+        {"number of memory function calls": 3},
+    ),
+    "objects created with one argument": (
+        ".cpp",
+        "struct S { S(int); S(int, int); };\nint f(int c) { S s = S(c); S t = S(1, 2); return int(c); }",
+        {"number of casts": 1},
+    ),
+}
+_DEFS = "#define LOCAL static\nstruct globals { struct node { int n; } *p; int *q; } g;\n#define GLOBAL(v) (g.v)\n"
+
+
+@pytest.mark.parametrize("name", SNIPPETS)
+def test_unusual_code(functions, tmp_path, name):
+    suffix, source, expected = SNIPPETS[name]
+    (tmp_path / "defs.h").write_text(_DEFS)
+    (tmp_path / f"code{suffix}").write_text(source + "\n")
+    function = functions(tmp_path / f"code{suffix}")[-1]
+    assert {metric: PRODUCT_METRICS[metric](function) for metric in expected} == expected
+
+
 # assert() expands to a branch in every C library; with the filter it must not count.
 SYSTEM_MACRO_CASE = {
     "number of if structures without else": 2,
@@ -144,6 +267,15 @@ def test_logical_operators_count_when_their_operands_are_hidden(clang_args, tmp_
     args = [*clang_args, "-isystem", str(tmp_path / "system")]
     (same,) = iter_functions(parse_file(str(source), args, filter_system_macros=True), str(source))
     assert PRODUCT_METRICS["cognitive complexity"](same) == 2
+
+
+def test_sources_need_not_be_utf_8(functions, tmp_path):
+    source = 'int f(char *s) { for (int i = 0; s[i] != "\xe4"[0]; i++) s->x; return 0; /* \xfc */ }\n'
+    (tmp_path / "latin1.c").write_bytes(source.encode("latin-1"))
+    (function,) = functions(tmp_path / "latin1.c")
+    values = {metric: calculate(function) for metric, calculate in PRODUCT_METRICS.items()}
+    assert (values["lines of code"], values["number of loops"]) == (1, 1)
+    assert values["halstead volume"] > 100
 
 
 def test_functions_are_found_and_named_apart(functions):
@@ -254,6 +386,10 @@ def test_fixes_recent_changes_and_minor_developers(tmp_path):
         2: "CVE-2024-1: check the length",
         3: "Add a test fixture and a prefix",  # neither "fixture" nor "prefix" is a fix
         4: "control \x01 characters \x1f in a subject",
+        5: "Use fixed-point arithmetic and a fixed size buffer",  # not a fix either
+        6: "Avoid segfault in x",
+        7: "Handle double free and leaked memory",
+        8: "use of uninitialized value",
     }
     for i in range(22):
         (repo / "a.c").write_text(f"{i}\n")
@@ -266,7 +402,7 @@ def test_fixes_recent_changes_and_minor_developers(tmp_path):
 
     history = repository_history(str(repo))["a.c"]
 
-    assert history["NumFixes"] == 3
+    assert history["NumFixes"] == 6
     assert history["NumRecentChanges"] == 12
     assert (history["NumDevs"], history["NumMinorDevs"]) == (2, 1)
 
@@ -297,6 +433,26 @@ def test_headers_are_found_like_in_the_build_of_the_image(llvm_dir, tmp_path):
     assert "stamp(time_t, u8 *)" in functions[str(case / "demo" / "stamp.c")]
     assert "Box::fill(std::string &, word)" in functions[str(case / "demo" / "src" / "box.cc")]
     assert not (tmp_path / "data" / "logs" / "missing_includes" / "demo_1.json").exists()
+
+
+@pytest.mark.parametrize(
+    "directory", ["demo", "work/build", None]
+)  # in the sources, built outside of them, no autotools
+def test_config_h_is_used_like_in_the_build(llvm_dir, tmp_path, directory):
+    case = tmp_path / "demo_1"
+    (case / "demo").mkdir(parents=True)
+    (case / "demo" / "a.c").write_text(
+        "#ifdef HAVE_CONFIG_H\n#include <config.h>\n#endif\n#ifdef HAVE_FEATURE\nvoid feature(u16 n) {}\n#endif\n"
+        "void always(void) {}\n"
+    )
+    if directory:
+        (case / directory).mkdir(parents=True, exist_ok=True)
+        (case / directory / "config.h").write_text("#define HAVE_FEATURE 1\ntypedef unsigned short u16;\n")
+
+    run(case, llvm_dir, tmp_path / "data")
+
+    functions = read_json(tmp_path / "data" / "metrics" / "demo_1.json.gz")[str(case / "demo" / "a.c")]
+    assert set(functions) - {"__project_metrics__"} == {"always()", *(["feature(u16)"] if directory else [])}
 
 
 def test_run_writes_metrics_timings_and_missing_includes(llvm_dir, tmp_path):

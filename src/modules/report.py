@@ -36,7 +36,7 @@ FAMILIES = {
     "Dependency": {
         "number of parameter variables": "Declared parameters.",
         "number of callee parameter variables": "Distinct variables passed as arguments to calls.",
-        "number of called functions": "Distinct functions called.",
+        "number of called functions": "Distinct names of the functions called.",
     },
     "Pointers": {
         "number of pointer arithmetic": "Pointer operations: p ± n, p − q, p += n, ++/-- on a pointer, *p and p->m.",
@@ -56,7 +56,7 @@ FAMILIES = {
         "number of memory function calls": "Calls that allocate, free, copy or fill memory, new and delete.",
         "number of local arrays": "Arrays on the stack.",
         "number of uninitialized variables": "Local variables declared without a value.",
-        "number of casts": "Explicit casts, except to void.",
+        "number of casts": "Explicit casts, except to void and Class(x), which creates an object.",
         "number of integer arithmetic": "+ - * / % << >> and their assignments on integers.",
     },
     PROCESS: {
@@ -65,7 +65,7 @@ FAMILIES = {
         "LinesNew": "Lines added to the file by these commits.",
         "NumDevs": "Distinct authors of these commits.",
         "NumFixes": "Commits to the file that speak of a fix, bug, crash, overflow, CVE, fuzzer, ...",
-        "NumRecentChanges": "Commits to the file in the year before the newest commit.",
+        "NumRecentChanges": "Commits to the file in the year before the newest non-merge commit.",
         "NumMinorDevs": "Authors of less than 5% of the commits to the file.",
     },
 }

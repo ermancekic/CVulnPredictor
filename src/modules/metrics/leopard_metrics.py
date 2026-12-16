@@ -5,10 +5,12 @@ was prepared with attach_system_macro_filter, nodes from system headers and from
 system headers are invisible to every metric.
 """
 
+import functools
 from bisect import bisect_left, bisect_right
 from collections import Counter
+from ctypes import c_int
 
-from clang.cindex import BinaryOperator, CursorKind, TokenKind, TypeKind
+from clang.cindex import BinaryOperator, Cursor, CursorKind, SourceLocation, SourceRange, TokenKind, TypeKind, conf
 
 LOOP_KINDS = frozenset({CursorKind.FOR_STMT, CursorKind.WHILE_STMT, CursorKind.DO_STMT, CursorKind.CXX_FOR_RANGE_STMT})
 CONTROL_KINDS = LOOP_KINDS | {CursorKind.IF_STMT, CursorKind.SWITCH_STMT}
@@ -18,7 +20,7 @@ DECISION_KINDS = LOOP_KINDS | {
     CursorKind.CONDITIONAL_OPERATOR,
     CursorKind.CXX_CATCH_STMT,
 }
-_PREFIX_OPERATORS = frozenset({"++", "--", "*", "&", "+", "-", "!", "~"})
+_POINTER_UNARY_OPERATORS = frozenset({1, 2, 3, 4, 6})  # CXUnaryOperatorKind: p++, p--, ++p, --p and *p
 # Position of the predicate among a control statement's children.
 _CONDITION_INDEX = {
     CursorKind.IF_STMT: 0,
@@ -30,9 +32,22 @@ _CONDITION_INDEX = {
 }
 _REFERENCES = frozenset({CursorKind.DECL_REF_EXPR, CursorKind.MEMBER_REF_EXPR})
 _VARIABLES = frozenset({CursorKind.VAR_DECL, CursorKind.PARM_DECL, CursorKind.FIELD_DECL})
+_NAMES = _REFERENCES | {CursorKind.OVERLOADED_DECL_REF}
+_NAME_WRAPPERS = frozenset(
+    {CursorKind.PAREN_EXPR, CursorKind.UNEXPOSED_EXPR, CursorKind.UNARY_OPERATOR, CursorKind.DECL_REF_EXPR}
+)
 # Pointer metrics only follow plain variable references (no fields).
 _POINTER_REFERENCES = frozenset({CursorKind.DECL_REF_EXPR})
 _POINTER_VARIABLES = frozenset({CursorKind.VAR_DECL, CursorKind.PARM_DECL})
+_POINTER_OPERATION_KINDS = frozenset(
+    {
+        CursorKind.MEMBER_REF_EXPR,
+        CursorKind.UNARY_OPERATOR,
+        CursorKind.BINARY_OPERATOR,
+        CursorKind.COMPOUND_ASSIGNMENT_OPERATOR,
+    }
+)
+_UNKNOWN_TYPES = frozenset({TypeKind.DEPENDENT, TypeKind.UNEXPOSED, TypeKind.INVALID})
 
 
 # --- System-macro filter -------------------------------------------------------------------------------------------
@@ -85,22 +100,63 @@ def _in_system_macro(location, index) -> bool:
 def _ignored(cursor, index) -> bool:
     if cursor.location.is_in_system_header:
         return True
-    # Calls into system headers (e.g. printf) stay, so that their arguments are still analysed.
-    if cursor.kind != CursorKind.CALL_EXPR and (ref := cursor.referenced) is not None:
+    # Calls into system headers (e.g. printf) stay, so that their arguments are still analysed, and so do the implicit
+    # conversions around them, as in `char *p = malloc(n)`.
+    if cursor.kind not in (CursorKind.CALL_EXPR, CursorKind.UNEXPOSED_EXPR) and (ref := cursor.referenced) is not None:
         if ref.location.is_in_system_header:
             return True
     return _in_system_macro(cursor.location, index)
 
 
+def _visible(cursor) -> list:
+    """[cursor], or [] if the filter hides it; of a hidden member of a system type (v[i].iov_len), the object v[i]."""
+    index = getattr(cursor.translation_unit, "system_macro_filter", None)
+    if index is None or not _ignored(cursor, index):
+        return [cursor]
+    if cursor.kind == CursorKind.MEMBER_REF_EXPR:
+        return [node for child in cursor.get_children() for node in _visible(child)]
+    return []
+
+
+# --- libclang ------------------------------------------------------------------------------------------------------
+
+
+@functools.cache
+def libclang_function(name: str, result_type):
+    """A libclang function of one cursor that the Python bindings do not declare."""
+    function = getattr(conf.lib, name)
+    function.argtypes, function.restype = [Cursor], result_type
+    return function
+
+
+def written_tokens(cursor):
+    """The tokens from the start to the end of `cursor` in its file.
+
+    cursor.get_tokens() starts where a macro is defined if the code begins with one: it returns nothing for a macro
+    from another file, and everything since the #define for one from the same file.
+    """
+    tu, start, end = cursor.translation_unit, cursor.extent.start, cursor.extent.end
+    first, last = (SourceLocation.from_offset(tu, position.file, position.offset) for position in (start, end))
+    return tu.get_tokens(extent=SourceRange.from_locations(first, last))
+
+
 # --- Traversal helpers ---------------------------------------------------------------------------------------------
+
+
+def is_short_conditional(cursor) -> bool:
+    """Whether `cursor` is GNU's `a ?: b`, for which libclang has no kind and lists `a` three times."""
+    if cursor.kind != CursorKind.UNEXPOSED_EXPR:
+        return False
+    nodes = list(cursor.get_children())
+    return len(nodes) == 4 and nodes[0] == nodes[1] == nodes[2]
 
 
 def children(cursor) -> list:
     """The child cursors as the metrics see them (without filtered system code)."""
-    index = getattr(cursor.translation_unit, "system_macro_filter", None)
-    if index is None:
-        return list(cursor.get_children())
-    return [child for child in cursor.get_children() if not _ignored(child, index)]
+    nodes = list(cursor.get_children())
+    if len(nodes) == 4 and is_short_conditional(cursor):
+        nodes = [nodes[0], nodes[3]]
+    return [visible for node in nodes for visible in _visible(node)]
 
 
 def walk(cursor):
@@ -126,11 +182,10 @@ def parts(cursor) -> list:
 
     The init statement of a C++17 `if (init; condition)` is left out.
     """
-    index = getattr(cursor.translation_unit, "system_macro_filter", None)
     nodes = list(cursor.get_children())
     if cursor.kind == CursorKind.IF_STMT and nodes and nodes[0].kind == CursorKind.DECL_STMT:
         del nodes[0]
-    return [None if index is not None and _ignored(node, index) else node for node in nodes]
+    return [next(iter(_visible(node)), None) for node in nodes]
 
 
 def branches(cursor) -> list:
@@ -138,6 +193,21 @@ def branches(cursor) -> list:
     nodes = parts(cursor)
     declares = nodes and nodes[0] is not None and nodes[0].kind == CursorKind.VAR_DECL
     return nodes[2:] if declares else nodes[1:]  # `if (T *p = f())` has the declaration and its test as children
+
+
+def called_function(call):
+    """The cursor that names the function of a call; None if the function is computed, as in `table[i](x)`.
+
+    libclang names the call itself, except for `(*s->free)(p)`, `(free)(p)` and calls that depend on a template type.
+    """
+    node = call
+    while node is not None:
+        if node.spelling and (node is call or node.kind in _NAMES):
+            return node
+        if node is not call and node.kind not in _NAME_WRAPPERS:
+            return None
+        node = next(iter(node.get_children()), None)
+    return None
 
 
 def _condition(cursor):
@@ -152,7 +222,7 @@ def _condition(cursor):
 
 def _for_header_semicolons(cursor) -> tuple[int, int] | None:
     """File offsets of the two semicolons in `for (init; condition; increment)`; None if hidden in a macro."""
-    tokens = list(cursor.get_tokens())
+    tokens = list(written_tokens(cursor))
     if not tokens or tokens[0].spelling != "for":
         return None
     depth, semicolons = 0, []
@@ -185,7 +255,7 @@ def _count_outermost_containing(cursor, kinds) -> int:
 
 def calculate_cyclomatic_complexity(cursor) -> int:
     """1 + number of decision points (if, loops, case, ?:, catch); && and || do not count."""
-    return 1 + sum(node.kind in DECISION_KINDS for node in walk(cursor))
+    return 1 + sum(node.kind in DECISION_KINDS or is_short_conditional(node) for node in walk(cursor))
 
 
 # --- Loop structures -----------------------------------------------------------------------------------------------
@@ -224,7 +294,8 @@ def calculate_number_of_callee_parameter_variables(cursor) -> int:
     for node in walk(cursor):
         if node.kind == CursorKind.CALL_EXPR:
             for argument in node.get_arguments():
-                names.update(_referenced_variables(argument))
+                for visible in _visible(argument):
+                    names.update(_referenced_variables(visible))
     return len(names)
 
 
@@ -235,17 +306,11 @@ def _is_pointer(cursor) -> bool:
     return cursor.type.get_canonical().kind == TypeKind.POINTER  # canonical: typedef'd pointers count too
 
 
-def _unary_operator(cursor) -> str | None:
-    """The operator token of a unary expression: the first token if it is a prefix operator, else the last."""
-    tokens = [token.spelling for token in cursor.get_tokens()]
-    if not tokens:
-        return None
-    return tokens[0] if tokens[0] in _PREFIX_OPERATORS else tokens[-1]
-
-
-def _is_arrow_access(cursor) -> bool:
-    """Whether a member access uses '->' itself, i.e. its last '.'/'->' token is an arrow (p->a.b is a '.')."""
-    accessors = [
+def _is_arrow_access(cursor, accessed) -> bool:
+    """Whether the member access `cursor` to the object or pointer `accessed` uses '->' itself (p->a.b is a '.')."""
+    if accessed.type.get_canonical().kind not in _UNKNOWN_TYPES:
+        return _is_pointer(accessed)
+    accessors = [  # depends on a template type or one that clang did not find: the last '.' or '->' decides
         token.spelling
         for token in cursor.get_tokens()
         if token.kind == TokenKind.PUNCTUATION and token.spelling in (".", "->")
@@ -260,15 +325,16 @@ def pointer_operations(cursor) -> list[tuple]:
     dereferencing (*p) and member access through a pointer (p->m).
     """
     kind = cursor.kind
-    if kind == CursorKind.MEMBER_REF_EXPR:
-        return [tuple(children(cursor)[:1])] if _is_arrow_access(cursor) else []
-    if kind not in (CursorKind.BINARY_OPERATOR, CursorKind.COMPOUND_ASSIGNMENT_OPERATOR, CursorKind.UNARY_OPERATOR):
+    if kind not in _POINTER_OPERATION_KINDS:
         return []
-
-    operands = children(cursor)
+    # unfiltered: buf + BUFSIZ is pointer arithmetic although the filter hides BUFSIZ
+    operands = [node for node in cursor.get_children() if node.kind.is_expression()]
+    if kind == CursorKind.MEMBER_REF_EXPR:
+        return [(operands[0],)] if operands and _is_arrow_access(cursor, operands[0]) else []
     if kind == CursorKind.UNARY_OPERATOR:
-        if len(operands) == 1 and _is_pointer(operands[0]) and _unary_operator(cursor) in ("++", "--", "*"):
-            return [(operands[0],)]
+        if len(operands) == 1 and _is_pointer(operands[0]):
+            operator = libclang_function("clang_getCursorUnaryOperatorKind", c_int)(cursor)
+            return [(operands[0],)] if operator in _POINTER_UNARY_OPERATORS else []
         return []
 
     if len(operands) != 2:
@@ -292,7 +358,8 @@ def _pointer_variable_uses(cursor) -> list[str]:
         for node in walk(cursor)
         for operands in pointer_operations(node)
         for operand in operands
-        for name in _referenced_variables(operand, _POINTER_REFERENCES, _POINTER_VARIABLES)
+        for visible in _visible(operand)
+        for name in _referenced_variables(visible, _POINTER_REFERENCES, _POINTER_VARIABLES)
     ]
 
 

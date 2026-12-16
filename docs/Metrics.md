@@ -28,7 +28,8 @@ Product metrics are computed per function on the libclang AST (`src/modules/metr
 - **Number of parameter variables**: declared parameters.
 - **Number of callee parameter variables**: distinct variables (locals, parameters, fields) referenced in the
   arguments of calls.
-- **Number of called functions**: distinct functions called (fan-out), without constructors. Not part of LEOPARD.
+- **Number of called functions**: distinct names of the functions called (fan-out), without constructors. Not part of
+  LEOPARD.
 
 ## Pointers (LEOPARD V)
 
@@ -50,7 +51,7 @@ uninitialized values and a tenth are use-after-free or invalid frees.
   name (`malloc`, `free`, `memcpy`, `strcpy`, `snprintf`, ... and wrappers such as `png_free`), `new` and `delete`.
 - **Number of local arrays**: arrays on the stack.
 - **Number of uninitialized variables**: local variables declared without a value.
-- **Number of casts**: explicit casts, except to `void`.
+- **Number of casts**: explicit casts, except to `void` and `Class(x)`, which creates an object.
 - **Number of integer arithmetic**: `+ - * / % << >>` and their assignments on integers.
 
 ## Control structures (LEOPARD V)
@@ -78,8 +79,8 @@ The predicate of a control statement is the condition of `if`, `while`, `switch`
 - **NumDevs**: distinct author e-mail addresses of these commits.
 - **NumFixes**: those of these commits whose subject speaks of a fix, bug, crash, overflow, leak, CVE, fuzzer or the
   like.
-- **NumRecentChanges**: those of these commits made in the year before the newest commit of the repository. Recent
-  changes are what regression fuzzing targets (Zhu and Böhme, CCS 2021).
+- **NumRecentChanges**: those of these commits made in the year before the newest non-merge commit of the
+  repository. Recent changes are what regression fuzzing targets (Zhu and Böhme, CCS 2021).
 - **NumMinorDevs**: authors of less than 5% of these commits (Bird et al., ESEC/FSE 2011).
 
 Merge commits are skipped and renames are followed, so a file's history includes the commits made under its earlier
@@ -109,9 +110,9 @@ every function wins for most metrics. Thresholds run from 0 in fixed steps per m
 
 ## System-macro filter
 
-By default, nodes located in system headers (the image's `/usr/include`, the compiler's builtin headers) and nodes
-produced by expanding macros defined there are invisible to all product metrics, so e.g. the branch inside `assert()`
-does not raise the cyclomatic complexity. Lines of code and Halstead volume count the code as written. Calls that are
-macros, such as glibc's `alloca`, are hidden as well; without the filter, each `NULL` is a cast. `main.py
---with-system-macros` turns the filter off, which is faster and is how the main results of the thesis
-(`result_data/with_system_makros`) were computed.
+By default, nodes located in system headers (the image's `/usr/include`, the compiler's builtin headers), nodes
+produced by expanding macros defined there and references to what they declare are invisible to all product metrics, so
+e.g. the branch inside `assert()` does not raise the cyclomatic complexity. Calls of system functions stay visible,
+unless they are macros, such as glibc's `alloca`. Lines of code and Halstead volume count the code as written. Without
+the filter, each `NULL` is a cast. `main.py --with-system-macros` turns the filter off, which is faster and is how the
+main results of the thesis (`result_data/with_system_makros`) were computed.

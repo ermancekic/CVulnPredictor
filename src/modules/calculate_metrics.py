@@ -5,6 +5,7 @@ file to its process metrics ("__project_metrics__") and to the product metrics o
 time spent on each metric is stored in data/times/<case>.npz (one array of seconds per metric).
 """
 
+import ctypes
 import functools
 import logging
 import os
@@ -101,8 +102,15 @@ _CONTAINER_KINDS = {
 # --- libclang ------------------------------------------------------------------------------------------------------
 
 
+def _decode(string) -> str | None:
+    value = super(ctypes.c_char_p, string).value
+    return None if value is None else value.decode("utf-8", errors="replace")
+
+
 def load_libclang(llvm_dir: Path) -> None:
     """Point the bindings at the libclang installed by prepare_projects (effective once per process)."""
+    # Sources are not always UTF-8; the bindings would raise, and a Latin-1 string would cost its function all metrics.
+    cindex.c_interop_string.value = property(_decode)
     if not cindex.Config.loaded:
         cindex.Config.set_library_file(
             llvm_dir / "lib" / ("libclang.dylib" if sys.platform == "darwin" else "libclang.so")
@@ -308,7 +316,12 @@ def run(instance_dir: Path, llvm_dir: Path, data_dir: Path, *, filter_system_mac
     ]
     cxx_args = [arg for d in cxx_dirs for arg in ("-isystem", d)]  # go first: <cstdlib> has #include_next <stdlib.h>
 
-    files = source_files(instance_dir / case.rpartition("_")[0])
+    project = case.rpartition("_")[0]
+    if any(next((instance_dir / directory).rglob("config.h"), None) for directory in (project, "work")):
+        # as the build does; without it, autotools projects lack types and functions
+        base_args.append("-DHAVE_CONFIG_H")
+
+    files = source_files(instance_dir / project)
     histories, git_seconds = _process_metrics(files, Path(os.path.abspath(instance_dir)))
     result, timings, missing = {}, defaultdict(list), {}
     for path in files:

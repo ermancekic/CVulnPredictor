@@ -5,17 +5,19 @@ use-after-free or invalid frees. Like the LEOPARD metrics, these respect the sys
 """
 
 import re
+from ctypes import c_int
 
-from clang.cindex import BinaryOperator, CursorKind, StorageClass, TypeKind
+from clang.cindex import BinaryOperator, Cursor, CursorKind, TypeKind
 
-from .leopard_metrics import children, pointer_operations, walk
+from .leopard_metrics import called_function, children, libclang_function, pointer_operations, walk
 
-# By the end of the name, so that wrappers such as av_mallocz, png_free or _TIFFmemcpy count as well.
+# By the end of the name, so that wrappers such as av_mallocz, png_free, _TIFFmemcpy or uprv_malloc_68 count as well.
 _MEMORY_FUNCTION_RE = re.compile(
-    r"(?:alloca?|allocz|allocp|allocarray|memalign|freep?|mem(?:p?cpy|move|set|dup)|st[rp]n?cpy|strn?cat|strl(?:cpy|cat)"
-    r"|strn?dup|sprintf|snprintf)$",
+    r"(?:alloca?|allocz|allocp|allocarray|memalign|freep?|mem(?:p?cpy|move|set|dup)|bzero|bcopy|st[rp]n?cpy|strn?cat"
+    r"|strl(?:cpy|cat)|strn?dup|sprintf|snprintf)(?:_\d+)?$",
     re.IGNORECASE,
 )
+_QUESTION_RE = re.compile(r"(?:(?:^|_)is_?|Is)[Ff]ree(?:_\d+)?$")  # bitmap_is_free() frees nothing
 _CASTS = frozenset(
     {
         CursorKind.CSTYLE_CAST_EXPR,
@@ -43,23 +45,29 @@ def _type_kind(cursor) -> TypeKind:
 
 
 def _is_stack_variable(cursor) -> bool:
-    return cursor.kind == CursorKind.VAR_DECL and cursor.storage_class not in (StorageClass.STATIC, StorageClass.EXTERN)
+    if cursor.kind != CursorKind.VAR_DECL:
+        return False
+    return libclang_function("clang_Cursor_hasVarDeclGlobalStorage", c_int)(cursor) != 1  # static, extern, thread_local
 
 
 def _is_uninitialized(variable) -> bool:
-    """Whether a declaration without constructor leaves the variable undefined."""
+    """Whether a declaration leaves the variable undefined: no initializer, and in C++ no constructor with an effect."""
     if not variable.type.is_pod():
         return False
-    nodes = list(variable.get_children())  # unfiltered: the initializer may be a system macro such as INT_MAX
-    if _type_kind(variable) in _ARRAYS:  # the array sizes are children, too
-        return not any(node.kind in (CursorKind.INIT_LIST_EXPR, CursorKind.STRING_LITERAL) for node in nodes)
-    values = [node for node in nodes if node.kind.is_expression()]
-    if (
-        len(values) == 1 and values[0].kind == CursorKind.CALL_EXPR
-    ):  # C++: `Struct s;` calls a constructor without effect
-        callee = values[0].referenced
-        return callee is not None and callee.kind == CursorKind.CONSTRUCTOR and not list(values[0].get_arguments())
-    return not values
+    value = Cursor.from_cursor_result(
+        libclang_function("clang_Cursor_getVarDeclInitializer", Cursor)(variable), variable
+    )
+    if value is None:
+        return True
+    return value.kind == CursorKind.CALL_EXPR and not list(value.get_children())  # `Struct s;` calls a constructor
+
+
+def _is_memory_function(callee) -> bool:
+    return (
+        callee is not None
+        and _MEMORY_FUNCTION_RE.search(callee.spelling) is not None
+        and _QUESTION_RE.search(callee.spelling) is None
+    )
 
 
 def calculate_number_of_array_accesses(cursor) -> int:
@@ -75,7 +83,7 @@ def calculate_number_of_memory_function_calls(cursor) -> int:
     """Calls that allocate, free, copy or fill memory (malloc, free, memcpy, strcpy, ... and wrappers), new, delete."""
     return sum(
         node.kind in (CursorKind.CXX_NEW_EXPR, CursorKind.CXX_DELETE_EXPR)
-        or (node.kind == CursorKind.CALL_EXPR and _MEMORY_FUNCTION_RE.search(node.spelling) is not None)
+        or (node.kind == CursorKind.CALL_EXPR and _is_memory_function(called_function(node)))
         for node in walk(cursor)
     )
 
@@ -89,7 +97,7 @@ def calculate_number_of_uninitialized_variables(cursor) -> int:
     """Local variables declared without a value."""
     count = 0
     for node in walk(cursor):
-        if node.kind == CursorKind.CXX_CATCH_STMT:  # the exception is the value of `catch (int e)`
+        if node.kind in (CursorKind.CXX_CATCH_STMT, CursorKind.CXX_FOR_RANGE_STMT):  # set the variables they declare
             count -= sum(_is_stack_variable(child) and _is_uninitialized(child) for child in children(node))
         elif _is_stack_variable(node):
             count += _is_uninitialized(node)
@@ -97,8 +105,13 @@ def calculate_number_of_uninitialized_variables(cursor) -> int:
 
 
 def calculate_number_of_casts(cursor) -> int:
-    """Explicit casts; (void)x, which only silences a warning, does not count."""
-    return sum(node.kind in _CASTS and _type_kind(node) != TypeKind.VOID for node in walk(cursor))
+    """Explicit casts; (void)x, which only silences a warning, and Class(x), which creates an object, do not count."""
+    return sum(
+        node.kind in _CASTS
+        and (kind := _type_kind(node)) != TypeKind.VOID
+        and not (kind == TypeKind.RECORD and node.kind == CursorKind.CXX_FUNCTIONAL_CAST_EXPR)
+        for node in walk(cursor)
+    )
 
 
 def calculate_number_of_integer_arithmetic(cursor) -> int:

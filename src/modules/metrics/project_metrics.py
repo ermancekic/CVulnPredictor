@@ -8,7 +8,7 @@ Shin et al. (TSE 2011):
 
 Further signals from the literature on defects and fuzzing:
 - NumFixes:         those of these commits whose subject speaks of a fix, bug, crash, overflow, leak, CVE, fuzzer, ...
-- NumRecentChanges: those of these commits made in the year before the newest commit of the repository; recently
+- NumRecentChanges: those of these commits made in the year before the newest non-merge commit; recently
                     changed code is what regression fuzzing targets (Zhu and Böhme, CCS 2021)
 - NumMinorDevs:     authors of less than 5% of these commits (Bird et al., "Don't Touch My Code!", FSE 2011)
 
@@ -28,8 +28,9 @@ PROCESS_METRICS = (
     *("NumFixes", "NumRecentChanges", "NumMinorDevs"),
 )
 _FIX_RE = re.compile(
-    r"\b(?:(?:bug)?fix(?:e[sd]|ing)?|bugs?|crash(?:e[sd]|ing)?|(?:over|under)flows?|overruns?|out[- ]of[- ]bounds|oob"
-    r"|leaks?|use[- ]after[- ]free|uaf|cve|vulnerabilit(?:y|ies)|security|(?:oss-?)?fuzz(?:ers?|ing)?|(?:a|m|ub)san)\b",
+    r"\b(?:(?:bug|hot)?fix(?:es|ing|ed(?![- ](?:point|sized?|length|width)))?|bugs?|crash(?:e[sd]|ing)?|segfaults?"
+    r"|(?:over|under)flows?|overruns?|out[- ]of[- ]bounds|oob|leak(?:s|ed|ing)?|use[- ]after[- ]free|uaf|double[- ]free"
+    r"|uninitiali[sz]ed|cve|vulnerabilit(?:y|ies)|security|(?:oss-?)?fuzz(?:ers?|ing)?|(?:a|m|ub)san)\b",
     re.IGNORECASE,
 )
 _YEAR = 365 * 24 * 3600
