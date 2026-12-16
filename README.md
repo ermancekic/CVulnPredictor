@@ -45,6 +45,7 @@ uv run src/main.py                       # 4 cases at a time
 uv run src/main.py --workers 16          # more cases at a time, each waits for 20 GB of free disk
 uv run src/main.py --keep-repositories   # keep the extracted sources, e.g. to recompute metrics without Docker
 uv run src/main.py --with-system-macros  # also count code from system headers and their macros
+uv run src/main.py --results-only        # report on the cases measured so far, also during a run
 ```
 
 Only the cases in progress are on disk. A new case waits until 20 GB are free for it and for each running case, so a

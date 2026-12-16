@@ -17,21 +17,44 @@ from . import write_json
 
 IMAGE = "n132/arvo:{local_id}-vul"  # Docker Hub, as referenced by arvo.db
 MARKER = ".extracted.json"
+COMPILE_TIMEOUT = 3 * 3600  # seconds; a build that hangs must not hold up a worker for the rest of the run
 # Leading bytes of files the metrics never read: ELF executables and objects, static libraries, zip archives.
 _BINARY_MAGIC = (b"\x7fELF", b"!<ar", b"PK\x03\x04")
 
 
-def _docker(*args: str, check: bool = True) -> subprocess.CompletedProcess:
-    return subprocess.run(["docker", *args], check=check, capture_output=True, text=True)
+def _docker(*args: str, check: bool = True, timeout: float | None = None) -> subprocess.CompletedProcess:
+    return subprocess.run(["docker", *args], check=check, capture_output=True, text=True, timeout=timeout)
+
+
+def _is_docker_up() -> bool:
+    try:
+        return _docker("version", check=False).returncode == 0
+    except FileNotFoundError:  # Docker Desktop removes the command while it updates itself
+        return False
 
 
 def _pull(image: str) -> None:
-    """Pull the image; when Docker Hub's pull limit is reached, wait and try again."""
-    while (pull := _docker("pull", "-q", image, check=False)).returncode:
-        if "toomanyrequests" not in pull.stderr:
-            raise subprocess.CalledProcessError(pull.returncode, pull.args, pull.stdout, pull.stderr)
-        logging.warning("Docker Hub pull limit reached, trying %s again in 10 minutes", image)
-        time.sleep(600)
+    """Pull the image. Waits while Docker is down or its pull limit is reached, so that an outage does not let all the
+    remaining cases fail within seconds; other errors, e.g. of the network, are tried three times."""
+    attempts = 0
+    while True:
+        try:
+            pull = _docker("pull", "-q", image, check=False)
+        except FileNotFoundError:
+            pull = None
+        if pull and pull.returncode == 0:
+            return
+        if pull and "toomanyrequests" in pull.stderr:
+            logging.warning("Docker Hub pull limit reached, trying %s again in 10 minutes", image)
+            time.sleep(600)
+        elif not _is_docker_up():
+            logging.warning("Docker is not running, trying %s again in a minute", image)
+            time.sleep(60)
+        elif pull:
+            attempts += 1
+            if attempts == 3 or "not found" in pull.stderr or "manifest unknown" in pull.stderr:
+                raise subprocess.CalledProcessError(pull.returncode, pull.args, pull.stdout, pull.stderr)
+            time.sleep(60)
 
 
 def _copy(container: str, source: str, dest: Path) -> bool:
@@ -89,7 +112,11 @@ def extract(project: str, local_id: int, repositories_dir: Path) -> Path:
         container = _docker("create", image, "bash", "-lc", "arvo compile").stdout.strip()
         _docker("start", container)
         # not `start -a`: on Ctrl+C that reports success while the container is still compiling; `wait` fails
-        compiled = _docker("wait", container).stdout.strip() == "0"
+        try:
+            compiled = _docker("wait", container, timeout=COMPILE_TIMEOUT).stdout.strip() == "0"
+        except subprocess.TimeoutExpired:
+            _docker("kill", container, check=False)
+            compiled = False
         if not compiled:
             logging.warning("%s: 'arvo compile' failed, copying the sources anyway", image)
         dest.mkdir(parents=True)

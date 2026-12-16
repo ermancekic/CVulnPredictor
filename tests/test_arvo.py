@@ -1,6 +1,7 @@
 import contextlib
 import os
 import sqlite3
+import subprocess
 import tarfile
 
 import pytest
@@ -172,3 +173,57 @@ def test_interrupted_extraction_is_not_marked_as_finished(fake_docker, tmp_path,
         get_projects.extract("aac", 7, tmp_path)
     assert not (tmp_path / "aac_7" / get_projects.MARKER).exists()
     assert log.read_text().splitlines()[-2:] == ["rm -f -v c0ffee", "rmi -f n132/arvo:7-vul"]
+
+
+def test_a_hanging_build_is_stopped_and_its_sources_are_still_used(monkeypatch, fake_docker, tmp_path):
+    monkeypatch.setattr(get_projects, "COMPILE_TIMEOUT", 0.2)
+    (tmp_path / "image" / "demo").mkdir(parents=True)
+    log = fake_docker(f"""
+create) echo c0ffee ;;
+wait) exec sleep 30 ;;
+cp) tar -cf - -C "{tmp_path / "image"}" demo ;;""")
+
+    dest = get_projects.extract("demo", 1, tmp_path / "repositories")
+
+    marker = read_json(dest / get_projects.MARKER)
+    assert (marker["compiled"], marker["copied"]["/src/demo"]) == (False, True)
+    commands = [line.split()[0] for line in log.read_text().splitlines()]
+    assert commands.index("kill") < commands.index("cp")
+
+
+@pytest.mark.parametrize(
+    ("version", "error", "pulls"),
+    [
+        ("exit 1", "Cannot connect to the Docker daemon", 5),  # down for four attempts, then back
+        ("exit 0", "unexpected EOF", 3),  # Docker is up, so the network is tried three times
+        ("exit 0", "manifest unknown", 1),  # no such image
+    ],
+)
+def test_pull_waits_for_docker_and_retries_the_network(monkeypatch, fake_docker, tmp_path, version, error, pulls):
+    count = tmp_path / "count"
+    log = fake_docker(f"""
+pull) echo x >> "{count}"; [ $(wc -l < "{count}") -ge 5 ] && exit 0; echo "{error}" >&2; exit 1 ;;
+version) {version} ;;""")
+    monkeypatch.setattr(get_projects.time, "sleep", lambda seconds: None)
+
+    if pulls == 5:
+        get_projects._pull("image")
+    else:
+        with pytest.raises(subprocess.CalledProcessError, match="pull"):
+            get_projects._pull("image")
+
+    assert sum(line.startswith("pull") for line in log.read_text().splitlines()) == pulls
+
+
+def test_pull_waits_while_the_docker_command_is_missing(monkeypatch, fake_docker, tmp_path):
+    monkeypatch.setenv("PATH", str(tmp_path / "bin"))  # still empty
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 2:
+            fake_docker("pull) exit 0 ;;")
+
+    monkeypatch.setattr(get_projects.time, "sleep", sleep)
+    get_projects._pull("image")
+    assert waits == [60, 60]

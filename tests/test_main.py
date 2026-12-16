@@ -1,12 +1,15 @@
 import os
+import shutil
 import signal
+import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
 import main
-from modules import calculate_metrics, get_projects, write_json
+from modules import calculate_metrics, get_projects, read_json, write_json
 
 CRASHING = "demo_2"
 
@@ -76,3 +79,17 @@ def test_only_crashes_in_the_sources_of_the_project_are_processed(tmp_path):
     write_json(tmp_path / "curl.json", [crash(1, "/curl/lib/url.c"), crash(2, "/nghttp2/lib/a.c")])
     write_json(tmp_path / "aac.json", [crash(3, "/aac/a.cpp"), crash(4, "/aac-old/a.cpp"), crash(5, "/work/aac/a.cpp")])
     assert main.load_cases(tmp_path) == [("aac", 3), ("curl", 1)]
+
+
+def test_results_only_evaluates_what_is_there_without_measuring(pipeline, monkeypatch, tmp_path):
+    extracted, _ = pipeline
+    analysis = Path(__file__).parent / "data" / "analysis"
+    shutil.copytree(analysis / "arvo-projects", tmp_path / "data" / "arvo-projects")
+    for path in (analysis / "metrics").glob("*.json"):  # as in test_results.py
+        write_json(tmp_path / "data" / "metrics" / f"{path.stem}.json.gz", read_json(path), indent=None)
+    monkeypatch.setattr(sys, "argv", ["main.py", "--results-only", "--workers", "1"])
+
+    main.main()
+
+    assert (tmp_path / "data" / "general" / "report.html").exists()
+    assert extracted == []

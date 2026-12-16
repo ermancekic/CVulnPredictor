@@ -113,6 +113,13 @@ def process_cases(cases, llvm_dir: Path, workers: int, *, filter_system_macros: 
     logging.info("Metrics calculated for %d of %d cases", done, len(todo))
 
 
+def analyse(workers: int) -> None:
+    """Evaluate all cases in data/metrics and write the results and report.html to data/general."""
+    calculate_results.calculate_time_stats(DATA_DIR / "times", DATA_DIR / "general" / "times_summary.json")
+    calculate_results.calculate_results(DATA_DIR, workers=workers)
+    report.write_report(DATA_DIR / "general")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument(
@@ -128,8 +135,16 @@ def main() -> None:
         action="store_true",
         help="also count nodes from system headers and system-macro expansions (as in result_data/with_system_makros)",
     )
+    parser.add_argument(
+        "--results-only",
+        action="store_true",
+        help="only analyse the cases measured so far and write report.html, also while another run is measuring",
+    )
     args = parser.parse_args()
     setup_logging()
+    if args.results_only:
+        analyse(args.workers)
+        return
     started = time.perf_counter()
     try:
         arvo_db = ROOT / "arvo.db"
@@ -143,9 +158,7 @@ def main() -> None:
             filter_system_macros=not args.with_system_macros,
             keep=args.keep_repositories,
         )
-        calculate_results.calculate_time_stats(DATA_DIR / "times", DATA_DIR / "general" / "times_summary.json")
-        calculate_results.calculate_results(DATA_DIR, workers=args.workers)
-        report.write_report(DATA_DIR / "general")
+        analyse(args.workers)
     finally:
         runtimes = DATA_DIR / "times" / "main.json"
         write_json(runtimes, [*(read_json(runtimes) if runtimes.exists() else []), time.perf_counter() - started])
