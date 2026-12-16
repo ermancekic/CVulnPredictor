@@ -6,13 +6,15 @@
    files again, so the disk only ever holds the cases in progress.
 4. Result analysis: timing statistics, threshold sweep, best thresholds, overlaps, plots and report.html.
 
-Every step skips work that is already done, so an interrupted run can simply be restarted.
+Every step skips work that is already done, so an interrupted run can simply be restarted. During step 3, a live view on
+localhost shows the progress and the results so far.
 """
 
 import argparse
 import logging
 import multiprocessing
 import os
+import random
 import shutil
 import threading
 import time
@@ -25,6 +27,7 @@ from modules import (
     calculate_metrics,
     calculate_results,
     get_projects,
+    live,
     prepare_projects,
     read_json,
     report,
@@ -68,39 +71,53 @@ def load_cases(projects_dir: Path) -> list[tuple[str, int]]:
     return cases
 
 
-def process_cases(cases, llvm_dir: Path, workers: int, *, filter_system_macros: bool, keep: bool) -> None:
-    """Extract and measure every case without metrics; at most `workers` cases are in progress at once."""
+def process_cases(
+    cases, llvm_dir: Path, workers: int, *, filter_system_macros: bool, keep: bool, port: int | None = None
+) -> None:
+    """Extract and measure every case without metrics; at most `workers` cases are in progress at once.
+
+    With a `port`, the live view shows the progress and the results so far.
+    """
     REPOSITORIES_DIR.mkdir(exist_ok=True)
     todo = [(p, i) for p, i in cases if not calculate_metrics.metrics_path(DATA_DIR, f"{p}_{i}").exists()]
     logging.info("%d of %d cases need metrics, using %d workers", len(todo), len(cases), workers)
+    view = live.Live([f"{p}_{i}" for p, i in cases], {f"{p}_{i}" for p, i in todo}, DATA_DIR)
+    if port is not None:
+        view.start(port)
     disk, active, stopped = threading.Condition(), 0, False
     spawn = multiprocessing.get_context("spawn")  # forking would copy the locks the other threads hold
 
     def handle(project: str, local_id: int) -> bool:
         nonlocal active
+        case = f"{project}_{local_id}"
         with disk:  # a new extraction waits for free disk space, unless nothing else is running
             while active and not stopped and free_disk() < DISK_RESERVE * (active + 1):
+                view.stage(case, "disk")
                 disk.wait(timeout=60)
             if stopped:
                 return False
             active += 1
-        case_dir = REPOSITORIES_DIR / f"{project}_{local_id}"
+        case_dir = REPOSITORIES_DIR / case
+        metrics = calculate_metrics.metrics_path(DATA_DIR, case)
         try:
-            get_projects.extract(project, local_id, REPOSITORIES_DIR)
+            get_projects.extract(project, local_id, REPOSITORIES_DIR, lambda stage: view.stage(case, stage))
             if (case_dir / get_projects.MARKER).exists():
+                view.stage(case, "measure")
                 with ProcessPoolExecutor(1, spawn, setup_logging) as pool:  # a crash of libclang costs only this case
                     pool.submit(
                         calculate_metrics.run, case_dir, llvm_dir, DATA_DIR, filter_system_macros=filter_system_macros
                     ).result()
         except Exception:
-            logging.exception("Case %s failed", case_dir.name)
+            logging.exception("Case %s failed", case)
         finally:
             if not keep:
                 shutil.rmtree(case_dir, ignore_errors=True)
+            view.end(case, measured=metrics.exists())
+            logging.info("%s %s, %s", case, "measured" if metrics.exists() else "failed", view.progress())
             with disk:
                 active -= 1
                 disk.notify_all()
-        return calculate_metrics.metrics_path(DATA_DIR, case_dir.name).exists()
+        return metrics.exists()
 
     with ThreadPoolExecutor(workers) as threads:
         try:
@@ -110,6 +127,7 @@ def process_cases(cases, llvm_dir: Path, workers: int, *, filter_system_macros: 
                 stopped = True
                 disk.notify_all()
             raise
+    view.stop_results()
     logging.info("Metrics calculated for %d of %d cases", done, len(todo))
 
 
@@ -135,6 +153,7 @@ def main() -> None:
         action="store_true",
         help="also count nodes from system headers and system-macro expansions (as in result_data/with_system_makros)",
     )
+    parser.add_argument("--port", type=int, default=8765, help="port of the live view on localhost (default: 8765)")
     parser.add_argument(
         "--results-only",
         action="store_true",
@@ -151,12 +170,15 @@ def main() -> None:
         prepare_projects.get_arvo_table(arvo_db)
         llvm_dir = prepare_projects.get_clang_dependencies(ROOT / "toolchain")
         retrieve_arvo_table_data.export_per_project_crashes(arvo_db, DATA_DIR / "arvo-projects")
+        cases = load_cases(DATA_DIR / "arvo-projects")
+        random.Random(0).shuffle(cases)  # interim results then come from all projects, not from the first letters
         process_cases(
-            load_cases(DATA_DIR / "arvo-projects"),
+            cases,
             llvm_dir,
             args.workers,
             filter_system_macros=not args.with_system_macros,
             keep=args.keep_repositories,
+            port=args.port,
         )
         analyse(args.workers)
     finally:

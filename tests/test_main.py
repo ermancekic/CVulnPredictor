@@ -30,7 +30,8 @@ def pipeline(monkeypatch, tmp_path):
     """main.py on tmp_path with fake stages; returns the cases extracted and the number in progress at each start."""
     extracted, running, lock = [], [], threading.Lock()
 
-    def extract(project, local_id, repositories):
+    def extract(project, local_id, repositories, on_stage):
+        on_stage("build")
         case = repositories / f"{project}_{local_id}"
         with lock:
             extracted.append(case.name)

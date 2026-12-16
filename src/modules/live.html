@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CVulnPredictor live</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --muted: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
+  --border: rgba(11, 11, 11, 0.1); --accent: #257de0; --loc: #f47230; --quiet: #b6d5f8; --bad: #ec4647;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --page: #0b0b0b; --surface: #191919; --ink: #efefef; --muted: #9c9c9c; --grid: #303030; --axis: #474747;
+    --border: rgba(255, 255, 255, 0.1); --accent: #338ced; --loc: #e76624; --quiet: #0f4a96; --bad: #eb6263;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, sans-serif; }
+main { max-width: 1080px; margin: 0 auto; padding: 28px 20px; display: grid; gap: 20px; }
+header { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 16px 48px; }
+header > :first-child { margin-right: auto; }
+.hero { font-size: 84px; font-weight: 650; line-height: 1; letter-spacing: -0.04em; }
+.state { display: flex; align-items: center; gap: 8px; color: var(--muted); margin-bottom: 10px; }
+.state i { width: 9px; height: 9px; border-radius: 50%; background: var(--accent); animation: pulse 1.6s infinite; }
+.off .state i { background: var(--axis); animation: none; }
+.off .cases .r { animation: none; }
+.off a { display: none; }
+.figure b { display: block; font-size: 28px; font-weight: 600; line-height: 1.2; letter-spacing: -0.01em; }
+.figure span, .muted { color: var(--muted); font-size: 13px; }
+section { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 20px 24px; }
+h2 { font-size: 16px; margin: 0 0 14px; }
+.cases { display: flex; flex-wrap: wrap; gap: var(--gap); }
+.cases i { width: var(--cell); height: var(--cell); border-radius: 22%; background: var(--grid);
+  transition: background-color 0.6s; }
+.cases .d, .key.d { background: var(--accent); }
+.cases .f, .key.f { background: var(--bad); }
+.cases .r, .key.r { background: var(--ink); animation: pulse 1.6s infinite; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 16px 0 0; font-size: 13px; color: var(--muted); }
+.key { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 7px; background: var(--grid); }
+.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 20px; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, 32%) 58px; gap: 14px; align-items: center; height: 34px; }
+.row .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row .time { text-align: right; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.steps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; }
+.steps i { height: 5px; border-radius: 3px; background: var(--grid); }
+.steps i.full { background: var(--accent); }
+.steps i.now { background: var(--accent); animation: pulse 1.6s infinite; }
+.steps span { grid-column: 1 / -1; font-size: 12px; line-height: 1.2; color: var(--muted); }
+.bar { display: grid; grid-template-columns: minmax(0, 1fr) 36%; gap: 12px; align-items: center; height: 30px;
+  font-size: 14px; }
+.bar .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.track { position: relative; height: 12px; }
+.track i { position: absolute; left: 0; top: 0; height: 12px; border-radius: 0 4px 4px 0; background: var(--quiet);
+  transition: width 0.6s; }
+.bar:first-child .track i { background: var(--accent); }
+.bar.loc .track i { background: var(--loc); }
+.track b { position: absolute; top: -5px; padding-left: 8px; font-weight: 600; font-size: 13px; transition: left 0.6s; }
+a { color: inherit; font-weight: 600; text-underline-offset: 3px; }
+@keyframes pulse { 50% { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<main id="page">
+  <header>
+    <div><div class="state"><i></i><span id="state"></span></div><div class="hero" id="percent">–</div></div>
+    <div class="figure"><b id="left">–</b><span>left</span></div>
+    <div class="figure"><b id="end">–</b><span>expected end</span></div>
+    <div class="figure"><b id="rate">–</b><span>cases per hour</span></div>
+  </header>
+  <section>
+    <div class="cases" id="cases"></div>
+    <p class="legend" id="legend"></p>
+  </section>
+  <div class="columns">
+    <section><h2>Now</h2><div id="running"></div></section>
+    <section><h2>Vulnerabilities found in 1% of the functions</h2><div id="results"><span class="muted">After the first cases</span></div></section>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const STAGES = { disk: "Waiting for disk space", pull: "Download", build: "Build", copy: "Copy", measure: "Measure" };
+const STEPS = ["pull", "build", "copy", "measure"];
+const LEGEND = { d: "measured", f: "failed", r: "running", w: "waiting" };
+const esc = (s) => s.replace(/[&<>"]/g, (c) => "&#" + c.charCodeAt(0) + ";");
+const number = (v) => v.toLocaleString("en");
+const clock = (s) => (s >= 3600 ? Math.floor(s / 3600) + ":" + String(Math.floor(s / 60) % 60).padStart(2, "0")
+  : Math.floor(s / 60)) + ":" + String(s % 60).padStart(2, "0");
+const duration = (h) => (h >= 48 ? Math.round(h / 24) + " days" : h >= 1 ? Math.round(h) + " h"
+  : Math.max(1, Math.round(h * 60)) + " min");
+let names = [];
+let states = "";
+let shown = null;  // time of the results on the page
+
+const fit = () => {  // squares as large as a field of about 260 px height allows
+  const width = $("cases").clientWidth;
+  const pitch = Math.min(26, Math.sqrt((width * 260) / Math.max(names.length, 1)));
+  $("cases").style.setProperty("--gap", (pitch > 12 ? 3 : pitch > 6 ? 1.5 : 1) + "px");
+  $("cases").style.setProperty("--cell", pitch - (pitch > 12 ? 3 : pitch > 6 ? 1.5 : 1) + "px");
+};
+const drawCases = (next) => {
+  const cells = $("cases").children;
+  for (let k = 0; k < next.length; k++) if (next[k] !== states[k]) cells[k].className = next[k];
+  states = next;
+  $("legend").innerHTML = Object.entries(LEGEND).map(([state, name]) => {
+    const count = states.split(state).length - 1;
+    return count || state !== "f" ? '<span><i class="key ' + state + '"></i>' + number(count) + " " + name + "</span>" : "";
+  }).join("");
+};
+const drawRunning = (running) => {
+  $("running").innerHTML = running.map(({ case: name, stage, seconds }) => {
+    const at = STEPS.indexOf(stage);
+    const steps = STEPS.map((_, k) => '<i class="' + (k < at ? "full" : k === at ? "now" : "") + '"></i>').join("");
+    return '<div class="row"><span class="name">' + esc(name) + '</span><div class="steps">' + steps + "<span>"
+      + STAGES[stage] + '</span></div><span class="time">' + clock(seconds) + "</span></div>";
+  }).join("") || '<span class="muted">' + (states.includes("w") ? "Starting" : "Writing the final report") + "</span>";
+};
+const drawResults = async () => {
+  const response = await fetch("results.json");
+  if (!response.ok) return;
+  const results = await response.json();
+  const at = results.budgets.indexOf(0.01);
+  const found = Object.entries(results.units.functions).map(([name, curve]) => [name, curve.found[at]]);
+  found.sort((a, b) => b[1] - a[1]);
+  const top = found.filter(([name], k) => k < 7 || name === results.baseline).slice(0, 8);
+  const max = Math.max(top[0][1], 0.01);
+  const projects = Object.values(results.projects);
+  const count = (n, one, many) => number(n) + " " + (n === 1 ? one : many);
+  $("results").innerHTML = top.map(([name, share]) => {
+    const width = (share / max) * 70;
+    return '<div class="bar' + (name === results.baseline ? " loc" : "") + '"><span class="name">' + esc(name)
+      + '</span><div class="track"><i style="width:' + width + '%"></i><b style="left:' + width + '%">'
+      + Number((share * 100).toPrecision(2)) + "%</b></div></div>";
+  }).join("") + '<p class="legend"><span>' + count(projects.reduce((a, b) => a + b, 0), "vulnerability",
+    "vulnerabilities") + ", " + count(projects.length, "project", "projects") + '</span><a href="report.html" target="_blank">Full report</a></p>';
+};
+const refresh = async () => {
+  try {
+    if (!names.length) {
+      names = await (await fetch("cases.json")).json();
+      $("cases").innerHTML = names.map((name) => '<i title="' + esc(name) + '"></i>').join("");
+      fit();
+    }
+    const status = await (await fetch("status.json")).json();
+    drawCases(status.states);
+    drawRunning(status.running);
+    const ended = states.length - states.split(/[wr]/).length + 1;
+    const share = states.length ? ended / states.length : 1;
+    $("percent").textContent = (share < 0.1 && share ? (share * 100).toFixed(1) : Math.floor(share * 100)) + "%";
+    document.title = $("percent").textContent + " · CVulnPredictor";
+    $("state").textContent = number(ended) + " of " + number(states.length) + " cases";
+    const hours = status.hours_left || null;  // nothing left: the final report is being written
+    $("left").textContent = hours === null ? "–" : duration(hours);
+    $("end").textContent = hours === null ? "–" : new Date(Date.now() + hours * 36e5).toLocaleString("en-GB",
+      hours < 12 ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", day: "numeric", month: "short" });
+    $("rate").textContent = status.per_hour === null ? "–" : number(Number(status.per_hour.toPrecision(2)));
+    $("page").className = "";
+    if (status.results !== shown) {
+      shown = status.results;
+      if (shown) await drawResults();
+    }
+  } catch {
+    $("page").className = "off";
+    const finished = states && !/[wr]/.test(states);
+    $("state").textContent = finished ? "Finished" : "Not running";
+    $("running").innerHTML = '<span class="muted">' + (finished ? "data/general/report.html" : "") + "</span>";
+  }
+  setTimeout(refresh, 2000);
+};
+addEventListener("resize", fit);
+refresh();
+</script>
+</body>
+</html>

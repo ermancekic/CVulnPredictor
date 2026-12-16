@@ -49,6 +49,9 @@ uv run src/main.py --with-system-macros  # also count code from system headers a
 uv run src/main.py --results-only        # report on the cases measured so far, also during a run
 ```
 
+While it runs, <http://localhost:8765> shows the progress, the time left and the results so far. On a server, reach it
+with `ssh -L 8765:localhost:8765 <server>`.
+
 Only the cases in progress are on disk. A new case waits until 20 GB are free for it and for each running case, so a
 small disk makes the run slower; only a few images are larger (LibreOffice: 26 GB compressed). Docker Hub allows 100 anonymous image pulls per hour, `docker login` raises the limit.
 `arvo.db` is downloaded once; delete it to switch to a newer ARVO release.

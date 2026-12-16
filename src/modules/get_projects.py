@@ -99,8 +99,11 @@ def _copy(container: str, source: str, dest: Path) -> bool:
     return cp.returncode == 0
 
 
-def extract(project: str, local_id: int, repositories_dir: Path) -> Path:
-    """Extract one case unless it is already done; return its directory (repositories/<project>_<localID>)."""
+def extract(project: str, local_id: int, repositories_dir: Path, on_stage=lambda stage: None) -> Path:
+    """Extract one case unless it is already done; return its directory (repositories/<project>_<localID>).
+
+    `on_stage` is called with "pull", "build" and "copy" when these begin.
+    """
     dest = repositories_dir / f"{project}_{local_id}"
     if (dest / MARKER).exists():
         return dest
@@ -108,7 +111,9 @@ def extract(project: str, local_id: int, repositories_dir: Path) -> Path:
     image = IMAGE.format(local_id=local_id)
     container = None
     try:
+        on_stage("pull")
         _pull(image)
+        on_stage("build")
         container = _docker("create", image, "bash", "-lc", "arvo compile").stdout.strip()
         _docker("start", container)
         # not `start -a`: on Ctrl+C that reports success while the container is still compiling; `wait` fails
@@ -119,6 +124,7 @@ def extract(project: str, local_id: int, repositories_dir: Path) -> Path:
             compiled = False
         if not compiled:
             logging.warning("%s: 'arvo compile' failed, copying the sources anyway", image)
+        on_stage("copy")
         dest.mkdir(parents=True)
         copied = {source: _copy(container, source, dest) for source in (f"/src/{project}", "/usr/include", "/work")}
         if not copied[f"/src/{project}"]:
