@@ -1,6 +1,6 @@
 """Vulnerabilities found by exactly one metric, with every metric at its best threshold for a score.
 
-    uv run helpers/print_unique_vulns.py [--score {lift,f1,f2,f3}] [--metrics NAME ...]
+    uv run helpers/print_unique_vulns.py [--score SCORE] [--metrics NAME ...]
 
 Reads data/general/result_states.json and vulnerable_functions.json, writes data/general/unique_<score>_vulns.json.
 """

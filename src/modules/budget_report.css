@@ -1,0 +1,96 @@
+.chapter { font-size: 13px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); margin: 28px 0 8px; }
+.slider { display: flex; align-items: center; gap: 10px; flex: 1 1 300px; white-space: nowrap; }
+.budgetbar select { width: 250px; }
+.slider input { flex: 1; min-width: 120px; accent-color: var(--accent); cursor: pointer; }
+.slider output { min-width: 58px; font-weight: 600; font-variant-numeric: tabular-nums; }
+#summary { display: flex; flex-wrap: wrap; align-items: center; gap: 24px 36px; }
+.waffles { display: flex; align-items: center; gap: 14px; }
+.waffle { display: grid; grid-template-columns: repeat(10, 1fr); gap: 2px; width: 172px; height: 172px; }
+.waffle.many { grid-template-columns: repeat(32, 1fr); gap: 1px; }
+.waffle i { background: var(--grid); border-radius: 2px; transition: background-color 0.25s; }
+.waffle.many i { border-radius: 1px; }
+.waffle i.full { background: var(--ink); }
+#reached i.full { background: var(--sel); }
+figcaption { color: var(--muted); font-size: 13px; }
+.waffles figcaption { margin-top: 8px; width: 172px; min-height: 40px; }
+.arrow { color: var(--muted); font-size: 22px; padding-bottom: 48px; }
+.answer { flex: 1 1 300px; }
+.hero { font-size: 72px; font-weight: 650; line-height: 1; letter-spacing: -0.03em; }
+#sentence { font-size: 17px; margin: 10px 0 14px; max-width: 460px; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chips > span { border: 1px solid var(--border); border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+b.win { color: var(--win); }
+b.lose { color: var(--lose); }
+.racehead, .racerow { display: grid; grid-template-columns: 24px minmax(0, 322px) minmax(120px, 1.6fr) 46px
+  minmax(90px, 1fr) 46px; column-gap: 10px; align-items: center; }
+.racehead { height: 38px; color: var(--muted); font-size: 12px; }
+.racehead .plot span { position: absolute; bottom: 2px; transform: translateX(-50%); white-space: nowrap; }
+.racehead .plot b { position: absolute; top: 0; left: 0; font-weight: 600; white-space: nowrap; }
+.rows { position: relative; }
+.racerow { position: absolute; left: 0; top: 0; width: 100%; height: 28px; padding: 0; border: 0; background: none;
+  color: inherit; font: inherit; font-size: 13px; text-align: left; cursor: pointer; border-radius: 6px;
+  transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1); }
+.racerow:hover { background: var(--page); }
+.racerow:focus-visible { outline: 2px solid var(--accent); }
+.racerow .rank, .racerow .num, .racerow .gain { text-align: right; font-variant-numeric: tabular-nums; }
+.racerow .rank, .racerow .gain { color: var(--muted); }
+.racerow .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.racerow.sel .name, .racerow.sel .num { font-weight: 650; }
+.plot { position: relative; height: 100%; }
+.plot i { position: absolute; display: block; }
+.racerow .bar { left: 0; top: 8px; height: 12px; border-radius: 0 4px 4px 0; background: var(--quiet);
+  transition: width 0.3s; }
+.racerow.sel .bar { background: var(--accent); }
+.racerow.loc .bar { background: var(--loc); }
+.racerow .ci { top: 13.5px; height: 1px; background: var(--ink); transition: left 0.3s, width 0.3s; }
+.racerow .random, .racerow .locline, .racerow .zero { top: 0; bottom: 0; width: 0; transition: left 0.3s; }
+.racerow .random { border-left: 1.5px dashed var(--muted); }
+.racerow .locline { border-left: 1.5px solid var(--loc); }
+.racerow .zero { border-left: 1px solid var(--axis); }
+.racerow .dot { top: 9px; width: 10px; height: 10px; margin-left: -5px; border-radius: 50%; background: var(--axis);
+  box-shadow: 0 0 0 2px var(--surface); transition: left 0.3s, background-color 0.3s; }
+.racerow .diff .ci { height: 2px; top: 13px; background: var(--axis); }
+.racerow.win .dot, .racerow.win .diff .ci { background: var(--accent); }
+.racerow.lose .dot, .racerow.lose .diff .ci { background: var(--loc); }
+.racerow.win .gain { color: var(--win); }
+.racerow.lose .gain { color: var(--lose); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 12px 0 0; color: var(--muted); font-size: 13px; }
+.key { display: inline-block; width: 16px; height: 0; margin-right: 6px; vertical-align: middle;
+  border-top: 3px solid var(--axis); }
+.key.accent { border-color: var(--accent); }
+.key.loc { border-color: var(--loc); }
+.key.random { border-top: 2px dashed var(--muted); }
+.key.ctx { border-top-width: 1px; }
+#curve, #swarm { touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+#curve { cursor: ew-resize; }
+#curve path { fill: none; stroke-linejoin: round; transition: d 0.4s; }
+#curve .ctx { stroke: var(--axis); stroke-width: 1; opacity: 0.7; }
+#curve .random { stroke: var(--muted); stroke-width: 1.5; stroke-dasharray: 6 4; }
+#curve .loc { stroke: var(--loc); stroke-width: 2.5; }
+#curve .sel { stroke: var(--sel); stroke-width: 3; }
+#curve .band { fill: var(--sel); opacity: 0.16; stroke: none; }
+.budgetline { stroke: var(--ink); stroke-width: 1.5; }
+.handle { fill: var(--ink); }
+.marker { stroke: var(--surface); stroke-width: 2; }
+svg text.value { fill: var(--ink); font-weight: 650; font-size: 13px; paint-order: stroke; stroke: var(--surface);
+  stroke-width: 4px; }
+#swarm circle { fill: var(--axis); stroke: var(--surface); stroke-width: 1;
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1), fill 0.25s; }
+#swarm circle.in { fill: var(--lane); }
+#swarm circle.hot { stroke: var(--ink); stroke-width: 2; }
+#swarm text.lanename, #swarm text.dotname { fill: var(--ink); paint-order: stroke; stroke: var(--surface);
+  stroke-width: 4px; stroke-linejoin: round; }
+#swarm .lanename { font-size: 14px; font-weight: 600; }
+#swarm .dotname { font-size: 11px; transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1); pointer-events: none; }
+@media (max-width: 760px) {
+  #curve, #swarm { touch-action: auto; }
+  .racehead .plot span:nth-of-type(even) { display: none; }
+  .racehead, .racerow { grid-template-columns: 20px minmax(0, 1fr) minmax(90px, 1fr) 44px; }
+  .racehead > :nth-child(n+5), .racerow > :nth-child(n+5) { display: none; }
+  .hero { font-size: 56px; }
+  .waffle, .waffles figcaption { width: 126px; }
+  .waffle { height: 126px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .racerow, .racerow i, .waffle i, #curve path, #swarm circle, #swarm text { transition: none !important; }
+}

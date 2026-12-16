@@ -13,12 +13,13 @@ import math
 import re
 from pathlib import Path
 
-from . import read_json
+from . import budget_report, read_json
 from .calculate_results import F_BETAS, SCORES, STATE_FIELDS, best_thresholds, found_by_metric, state_value
 
 F = {name: i for i, name in enumerate(STATE_FIELDS)}
 SCORE_NAMES = {"lift": "lift", **{score: score.upper() for score in F_BETAS}}
 PROCESS = "Process (git)"
+_FEW_FINDS = 10  # a best threshold that finds fewer vulnerabilities says little about the metric
 
 # metric family -> {metric: one-line definition}, in the order of docs/Metrics.md
 FAMILIES = {
@@ -73,13 +74,24 @@ FAMILY = {metric: family for family, metrics in FAMILIES.items() for metric in m
 DEFINITION = {metric: text for metrics in FAMILIES.values() for metric, text in metrics.items()}
 _ORDER = {metric: i for i, metric in enumerate(FAMILY)}
 
+_THRESHOLD_LEDE = (
+    "A metric flags the functions whose value reaches a threshold. Lift = share of vulnerabilities found ÷ share of "
+    "functions flagged; 1× is random choice."
+)
+_BUDGET_LEDE = (
+    "Each metric ranks the functions of a project. A fuzzer works down the list until its budget is used up: how many "
+    "of the known vulnerabilities does it reach?"
+)
+
 _e = html.escape
 
 
 def write_report(general_dir: Path) -> Path:
     """Write general_dir/report.html from the result files in general_dir and return its path."""
     path = general_dir / "report.html"
-    path.write_text(_page(_Results(general_dir)), encoding="utf-8")
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(_page(_Results(general_dir)), encoding="utf-8")
+    tmp.replace(path)  # the live view may be reading it
     logging.info("Report written to %s", path)
     return path
 
@@ -122,6 +134,9 @@ class _Results:
         }
         self.selected = self.ranking[self.scores[0]][0] if self.scores else next(iter(self.states), None)
         self.table = {metric: f"t{i}" for i, metric in enumerate(self.states)}  # ids of the threshold tables
+        self.budget = _read(general / "budget_ranking.json")
+        if self.budget:
+            self.selected = budget_report.best_metric(self.budget)
         self.vulnerable = _read(general / "vulnerable_functions.json")
         self.times = _read(general / "times_summary.json") or {}
         self.overlaps = {}
@@ -228,7 +243,7 @@ def _section(render, r: _Results) -> str:
 
 def _takeaway(r: _Results) -> str:
     """The one line at the top: the metric with the highest lift and what it rests on."""
-    if "lift" not in r.best:
+    if "lift" not in r.best or r.budget:  # with a budget ranking, its summary is the first thing to read
         return ""
     metric = r.ranking["lift"][0]
     row = r.row(metric, "lift")
@@ -246,6 +261,8 @@ def _facts(r: _Results) -> str:
     if r.total_methods:
         compact = _compact(r.total_methods)
         tiles.append(("Functions analysed", compact, _int(r.total_methods) * (compact != _int(r.total_methods))))
+    if r.budget:
+        tiles.append(("Projects", _int(len(r.budget["projects"])), ""))
     if r.deleted:
         left = sorted(set(r.deleted.values()))
         value = _int(left[0]) if len(left) == 1 else f"{_int(left[0])}–{_int(left[-1])}"
@@ -288,13 +305,14 @@ def _ranking(r: _Results) -> str:
             value = r.value(metric, score)
             hint = "never beats random" if score == "lift" and value <= 1 else ""
             hint = "flags everything" if score != "lift" and r.best[score][metric] == "0" else hint
-            note = f'<span class="muted">{hint}</span>' if hint else ""
+            hint = "rests on few finds" if row[F["found_vulns"]] < _FEW_FINDS else hint
+            note = f'<span class="fam">{hint}</span>' if hint else ""
             rows.append(
                 f'<tr data-pick="{_e(metric)}" tabindex="0"><td>{rank}</td>'
                 f'<td><span title="{_e(DEFINITION.get(metric, ""))}">{_e(metric)}</span>'
                 f'<span class="fam">{_e(_family(metric))}</span></td>'
                 f'<td><div class="barcell"><i style="width:{70 * max(value, 0) / top:.1f}%"></i>'
-                f"<span>{_score(score, value)}</span>{note}</div></td><td>≥ {_e(r.best[score][metric])}</td>"
+                f"<span>{_score(score, value)}</span></div>{note}</td><td>≥ {_e(r.best[score][metric])}</td>"
                 f'<td>{_pct(row[F["coverage"]])}<span class="fam">{_int(row[F["total_methods"]])}</span></td>'
                 f'<td>{_int(row[F["found_vulns"]])}<span class="fam">'
                 f"{_pct(row[F['found_vulns']] / row[F['total_vulns']])}</span></td></tr>"
@@ -305,11 +323,11 @@ def _ranking(r: _Results) -> str:
             f"<th>Best {SCORE_NAMES[score]}</th><th>Threshold</th><th>Functions flagged</th>"
             f"<th>Vulnerabilities found</th></tr></thead><tbody>{''.join(rows)}</tbody></table></div></div>"
         )
-    return f'<section id="ranking"><h2>Which metric is best?</h2>{"".join(variants)}</section>'
+    return f'<section id="ranking"><h2>The best threshold of each metric</h2>{"".join(variants)}</section>'
 
 
 def _gains(r: _Results) -> str:
-    if not r.states or not r.total_vulns:
+    if not r.states or not r.total_vulns or r.budget:  # the budget curves show the same without fixed thresholds
         return ""
     curves = {
         metric: [
@@ -659,6 +677,20 @@ def _cost(r: _Results) -> str:
 # --- Page ----------------------------------------------------------------------------------------------------------
 
 
+def _metric_select(r: _Results) -> str:
+    groups = "".join(
+        f'<optgroup label="{_e(family)}">'
+        + "".join(
+            f'<option value="{_e(m)}"{" selected" * (m == r.selected)}>{_e(m)}</option>'
+            for m in r.states
+            if _family(m) == family
+        )
+        + "</optgroup>"
+        for family in dict.fromkeys(map(_family, r.states))
+    )
+    return f'<label><span class="muted">Metric</span> <select class="metric">{groups}</select></label>'
+
+
 def _controls(r: _Results) -> str:
     if not r.states:
         return ""
@@ -673,34 +705,34 @@ def _controls(r: _Results) -> str:
         if len(r.scores) > 1
         else ""
     )
-    groups = "".join(
-        f'<optgroup label="{_e(family)}">'
-        + "".join(
-            f'<option value="{_e(m)}"{" selected" * (m == r.selected)}>{_e(m)}</option>'
-            for m in r.states
-            if _family(m) == family
-        )
-        + "</optgroup>"
-        for family in dict.fromkeys(map(_family, r.states))
-    )
+    return f'<nav class="controls">{score}{_metric_select(r)}</nav>'
+
+
+def _budget(r: _Results) -> str:
+    """The comparison at equal budgets; results from before it existed have none."""
+    if not r.budget:
+        return ""
     return (
-        f'<nav class="controls">{score}<label><span class="muted">Metric</span> '
-        f'<select id="metric">{groups}</select></label></nav>'
+        f'<div><h2 class="chapter">The same budget for every metric</h2>{budget_report.controls(_metric_select(r))}'
+        f"{budget_report.sections(r.budget, FAMILY, DEFINITION)}</div>"
+        f'<h2 class="chapter">One threshold for all projects</h2><p class="lede">{_THRESHOLD_LEDE}</p>'
     )
 
 
 def _page(r: _Results) -> str:
-    sections = "".join(_section(render, r) for render in (_facts, _ranking, _gains, _detail, _overlap, _cost))
+    facts, budget = _section(_facts, r), _section(_budget, r)
+    sections = "".join(_section(render, r) for render in (_ranking, _gains, _detail, _overlap, _cost))
+    interactive = 'id="budget-data"' in budget
+    css, js = CSS + budget_report.BUDGET_CSS * interactive, JS + budget_report.BUDGET_JS * interactive
     return (
         '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="color-scheme" content="light dark">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>CVulnPredictor results: {_e(r.name)}</title><style>{CSS}</style></head><body>"
+        f"<title>CVulnPredictor results: {_e(r.name)}</title><style>{css}</style></head><body>"
         f'<header><p class="kicker">CVulnPredictor · {_e(r.name)}</p>'
         "<h1>Which metrics point a directed fuzzer to vulnerable code?</h1>"
-        '<p class="lede">A metric flags the functions whose value reaches a threshold. Lift = share of '
-        "vulnerabilities found ÷ share of functions flagged; 1× is random choice.</p></header>"
-        f"{_controls(r)}<main>{sections}</main>"
-        f'<div id="tip" role="tooltip" hidden></div><script>{JS}</script></body></html>'
+        f'<p class="lede">{_BUDGET_LEDE if interactive else _THRESHOLD_LEDE}</p></header>'
+        f"<main>{facts}{budget}<div>{_controls(r)}{sections}</div></main>"
+        f'<div id="tip" role="tooltip" hidden></div><script>{js}</script></body></html>'
     )
 
 
@@ -709,6 +741,7 @@ CSS = """
   color-scheme: light;
   --page: #f9f9f9; --surface: #ffffff; --ink: #191919; --muted: #666666; --grid: #e7e7e7; --axis: #c2c2c2;
   --border: rgba(11, 11, 11, 0.1); --accent: #257de0;
+  --loc: #f47230; --quiet: #b6d5f8; --win: #1b64be; --lose: #b34a12;
   --q0: #cce3fd; --q1: #b6d5f8; --q2: #9dc8f7; --q3: #84b9f3; --q4: #6aabf1; --q5: #519ced; --q6: #338ced;
   --q7: #257de0; --q8: #2370cd; --q9: #1b64be; --q10: #1757ac; --q11: #0f4a96; --q12: #0e3d7e;
 }
@@ -717,13 +750,14 @@ CSS = """
     color-scheme: dark;
     --page: #0b0b0b; --surface: #191919; --ink: #efefef; --muted: #9c9c9c; --grid: #303030; --axis: #474747;
     --border: rgba(255, 255, 255, 0.1); --accent: #338ced;
+    --loc: #e76624; --quiet: #0f4a96; --win: #84b9f3; --lose: #f0925f;
     --q0: #0e3d7e; --q1: #0f4a96; --q2: #1757ac; --q3: #1b64be; --q4: #2370cd; --q5: #257de0; --q6: #338ced;
     --q7: #519ced; --q8: #6aabf1; --q9: #84b9f3; --q10: #9dc8f7; --q11: #b6d5f8; --q12: #cce3fd;
   }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--page); color: var(--ink); font: 15px/1.5 system-ui, -apple-system, sans-serif; }
-header, main { max-width: 1000px; margin: 0 auto; padding: 0 20px; }
+header, main { max-width: 1080px; margin: 0 auto; padding: 0 20px; }
 header { padding-top: 32px; }
 h1 { font-size: 28px; line-height: 1.2; margin: 4px 0 12px; }
 h2 { font-size: 21px; margin: 0 0 12px; }
@@ -734,7 +768,7 @@ h3 { font-size: 16px; margin: 20px 0 8px; }
 section { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 24px;
   margin: 0 0 20px; }
 .controls { position: sticky; top: 0; z-index: 5; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
-  max-width: 1000px; margin: 0 auto 12px; padding: 10px 20px; background: var(--page); }
+  margin: 0 0 12px; padding: 10px 0; background: var(--page); }
 .seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .seg label { position: relative; }
 .seg input { position: absolute; opacity: 0; }
@@ -742,7 +776,7 @@ section { background: var(--surface); border: 1px solid var(--border); border-ra
 .seg input:checked + span { background: var(--ink); color: var(--surface); }
 .seg input:focus-visible + span, tr:focus-visible { outline: 2px solid var(--accent); }
 select { font: inherit; padding: 4px 8px; max-width: 100%; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
 .tile { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px; }
 .tile .label, .tile .sub { color: var(--muted); font-size: 13px; }
 .tile .value { font-size: 30px; font-weight: 600; line-height: 1.3; }
@@ -762,7 +796,7 @@ td { border-bottom: 1px solid var(--grid); }
 .ranking tr[data-pick] { cursor: pointer; }
 .ranking tr[data-pick]:hover { background: var(--page); }
 .barcell { display: flex; align-items: center; gap: 2px; min-width: 150px; }
-.barcell > i { display: block; height: 14px; min-width: 2px; background: var(--accent); border-radius: 0 4px 4px 0; }
+.barcell > i { flex: none; height: 14px; min-width: 2px; background: var(--accent); border-radius: 0 4px 4px 0; }
 .barcell > i.old { background: var(--axis); border-radius: 0; min-width: 0; }
 .barcell > span { margin-left: 6px; white-space: nowrap; }
 figure { margin: 0; }
@@ -797,7 +831,13 @@ summary { cursor: pointer; color: var(--muted); }
 #tip { position: fixed; z-index: 10; max-width: 360px; padding: 8px 10px; background: var(--surface);
   color: var(--ink); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.15);
   font-size: 13px; white-space: pre-line; pointer-events: none; }
-@media (max-width: 640px) { section { padding: 16px; } }
+.controls > * { max-width: 100%; }
+@media (max-width: 760px) {
+  section { padding: 16px; }
+  .seg { flex-wrap: wrap; }
+  figure { overflow-x: auto; }
+  figure > svg { min-width: 640px; }
+}
 """
 
 CSS += "".join(f".q{k} {{ fill: var(--q{k}); background: var(--q{k}); }}\n" for k in range(13))  # heatmap steps
@@ -808,12 +848,13 @@ const select = (kind, value) => {
   for (const el of document.querySelectorAll(`[data-${kind}]`)) el.classList.toggle("on", el.dataset[kind] === value);
 };
 const pick = (metric) => {
-  document.getElementById("metric").value = metric;
+  for (const el of document.querySelectorAll(".metric")) el.value = metric;
   select("metric", metric);
+  document.dispatchEvent(new CustomEvent("pick", { detail: metric }));
 };
 addEventListener("change", (e) => {
   if (e.target.name === "score") select("score", e.target.value);
-  if (e.target.id === "metric") select("metric", e.target.value);
+  if (e.target.matches(".metric")) pick(e.target.value);
 });
 addEventListener("click", (e) => {
   if (e.target.closest("[data-pick]")) pick(e.target.closest("[data-pick]").dataset.pick);
@@ -836,7 +877,10 @@ addEventListener("pointermove", (e) => {
   const svg = e.target.closest?.("svg");
   const p = svg && new DOMPoint(e.clientX, e.clientY).matrixTransform(svg.getScreenCTM().inverse());
   let text = null;
-  if (svg?.dataset.xs) {  // threshold charts: the threshold nearest to the pointer
+  if (svg?.tipAt) {  // charts of the budget ranking
+    mark(null);
+    text = svg.tipAt(p);
+  } else if (svg?.dataset.xs) {  // threshold charts: the threshold nearest to the pointer
     const xs = svg.dataset.xs.split(",").map(Number);
     const i = xs.reduce((best, x, k) => (Math.abs(x - p.x) < Math.abs(xs[best] - p.x) ? k : best), 0);
     const line = svg.querySelector(".xh");

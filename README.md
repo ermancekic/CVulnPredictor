@@ -31,8 +31,9 @@
    and `/work` without binaries, computes 25 product metrics per function and 7 git process metrics per file (see
    [docs/Metrics.md](docs/Metrics.md)) and deletes the copy and the image again. Cases that crash outside
    `/src/<project>`, e.g. in a library next to the project, are skipped.
-4. **Results**: matches every vulnerability to its function and reports coverage, precision, recall, lift and
-   F1–F50 per threshold, the best thresholds, the overlap between metrics, timings, plots and an HTML report.
+4. **Results**: matches every vulnerability to its function and compares the metrics at the same fuzzing budget, project
+   by project and against lines of code. Also reports precision, recall, lift and F1–F50 per threshold, the overlap
+   between metrics, timings, plots and an interactive HTML report.
 
 Every step skips work that is already done, so a stopped run can simply be restarted.
 

@@ -1,9 +1,10 @@
+import json
 import re
 import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from modules import ROOT, read_json, write_json
+from modules import ROOT, budget_report, read_json, write_json
 from modules.calculate_metrics import PRODUCT_METRICS
 from modules.calculate_results import SCORES, calculate_results
 from modules.metrics.project_metrics import PROCESS_METRICS
@@ -39,6 +40,8 @@ def test_report_of_the_thesis_results(tmp_path):
     assert "F10 weighs one missed vulnerability like 100 false alarms." in html
     assert html.count("These results hold no overlap for") == 4  # F5, F10, F20 and F50 are newer than these results
     assert all(f'id="{section}"' in html for section in ("ranking", "gains", "detail", "overlap", "cost"))
+    assert "rests on few finds" in html  # the highest lift of "number of pointer arithmetic" rests on 8 of 3,994
+    assert "budget-data" not in html  # needs budget_ranking.json, which is newer than these results
     assert 'class="combined"' not in html  # needs vulnerable_functions.json
 
 
@@ -61,6 +64,15 @@ def test_report_of_a_fresh_analysis(tmp_path):
     html = write_report(data / "general").read_text(encoding="utf-8")
 
     assert_self_contained(html)
+    sections = ("summary", "race", "curves", "projects", "ranking", "detail", "overlap")
+    assert all(f'id="{section}"' in html for section in sections)
+    assert 'id="gains"' not in html  # replaced by the budget curves
+    embedded = re.search(r'<script type="application/json" id="budget-data">(.*?)</script>', html, re.S)[1]
+    budget = read_json(data / "general" / "budget_ranking.json")
+    shown = json.loads(embedded)
+    assert {name: shown[name] for name in budget} == budget
+    assert set(shown["definitions"]) == set(budget["units"]["functions"])
+    assert f'<option value="{budget_report.best_metric(budget)}" selected>' in html
     assert f"Together: <b>{len(read_json(data / 'general' / 'vulnerable_functions.json'))}</b> of" in html
 
 
