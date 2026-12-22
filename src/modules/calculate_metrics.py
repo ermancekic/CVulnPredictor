@@ -203,8 +203,12 @@ def include_resolver(instance_dir: Path, system_dirs: list[str], builtin_dir: st
     Without the transitive part, a private header that includes a public one from another directory is not found,
     and clang drops every function whose signature uses one of its types.
 
-    Roots inside the image's /usr/include are searched last: they also match a project's own "types.h", and before
-    the system directories sys/ or linux/ would replace headers such as <time.h> and <unistd.h>.
+    No root may replace a system header: many directories hold a "time.h" or "string.h" of their own. Arrow's gave
+    thousands of errors per file or made libclang crash, which costs the whole case. A root found for an #include "..."
+    therefore only serves such includes (-iquote). One found for an #include <...> is searched last (-idirafter) if it
+    holds a header with the name of a system header; clang takes the headers it only finds there for system headers.
+    Roots inside the image's /usr/include, such as sys/ or linux/, always come last: they also match a project's own
+    "types.h".
     """
     system_root = os.path.join(instance_dir, "include", "")
     headers = defaultdict(list)  # basename -> paths of all headers of the case
@@ -218,25 +222,34 @@ def include_resolver(instance_dir: Path, system_dirs: list[str], builtin_dir: st
     def in_system_dir(name: str) -> bool:
         return any(os.path.isfile(os.path.join(d, name)) for d in (*system_dirs, builtin_dir))
 
+    @functools.cache
+    def option(root: str, angled: bool) -> str:
+        if root.startswith(system_root):
+            return "-idirafter"
+        if angled:
+            return "-idirafter" if any(f.is_file() and in_system_dir(f.name) for f in os.scandir(root)) else "-I"
+        return "-iquote"
+
     def resolve(path: str) -> tuple[list[str], list[str]]:
-        roots, missing, seen, queue = set(), set(), {path}, [path]
+        roots = {"-iquote": set(), "-I": set(), "-idirafter": set()}
+        missing, seen, queue = set(), {path}, [path]
         while queue:
             for angled, name in includes_of(queue.pop()):
                 if angled and in_system_dir(name):
                     continue  # resolved by a system directory, like in the real build
                 candidates = headers.get(posixpath.basename(name), [])
                 if found := [h for h in candidates if h.endswith("/" + name)]:
-                    roots.update(h[: -len(name) - 1] for h in found)  # root/name == the header
-                elif found := candidates:
-                    roots.update(os.path.dirname(h) for h in found)  # e.g. "../inc/x.h" resolves against inc/
+                    directories = {h[: -len(name) - 1] for h in found}  # directory/name == the header
                 else:
+                    found = candidates
+                    directories = {os.path.dirname(h) for h in found}  # e.g. "../inc/x.h" resolves against inc/
+                if not found:
                     missing.add(name)
+                for root in directories.difference(system_dirs):
+                    roots[option(root, angled)].add(root)
                 queue.extend(h for h in found if h not in seen)
                 seen.update(found)
-        roots.difference_update(system_dirs)
-        flags = [
-            arg for root in sorted(roots) for arg in ("-idirafter" if root.startswith(system_root) else "-I", root)
-        ]
+        flags = [arg for flag, directories in roots.items() for root in sorted(directories) for arg in (flag, root)]
         return flags, sorted(missing)
 
     return resolve

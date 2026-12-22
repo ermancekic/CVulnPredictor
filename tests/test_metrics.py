@@ -435,6 +435,32 @@ def test_headers_are_found_like_in_the_build_of_the_image(llvm_dir, tmp_path):
     assert not (tmp_path / "data" / "logs" / "missing_includes" / "demo_1.json").exists()
 
 
+def test_headers_of_the_project_do_not_replace_those_of_the_system(llvm_dir, tmp_path):
+    case = tmp_path / "demo_1"
+    files = {
+        "include/time.h": "typedef long time_t;\n",
+        "include/thread": "",  # a header of C++; the project has a directory of the same name
+        "demo/util/time.h": "typedef int ticks;\n",
+        "demo/util/clock.h": "#include <time.h>\n",
+        "demo/util/config.h": "typedef int word;\n",
+        "demo/api/thread/check.h": "#define CHECK(x) if (!(x)) return\n",
+        "demo/src/quoted.c": '#include "clock.h"\nvoid stamp(time_t *t) { *t = 0; }\n',
+        "demo/src/angled.c": "#include <config.h>\n#include <time.h>\nvoid stamp(time_t *t, word w) { *t = w; }\n",
+        "demo/src/macro.c": "#include <thread/check.h>\nvoid guarded(int x) { CHECK(x); }\n",
+    }
+    for name, text in files.items():
+        (case / name).parent.mkdir(parents=True, exist_ok=True)
+        (case / name).write_text(text)
+
+    run(case, llvm_dir, tmp_path / "data")
+
+    functions = read_json(tmp_path / "data" / "metrics" / "demo_1.json.gz")
+    assert "stamp(time_t *)" in functions[str(case / "demo" / "src" / "quoted.c")]
+    assert "stamp(time_t *, word)" in functions[str(case / "demo" / "src" / "angled.c")]
+    guarded = functions[str(case / "demo" / "src" / "macro.c")]["guarded(int)"]
+    assert guarded["number of if structures without else"] == 1  # a macro of the project, so the filter keeps it
+
+
 @pytest.mark.parametrize(
     "directory", ["demo", "work/build", None]
 )  # in the sources, built outside of them, no autotools
