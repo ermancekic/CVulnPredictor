@@ -461,6 +461,18 @@ def test_headers_of_the_project_do_not_replace_those_of_the_system(llvm_dir, tmp
     assert guarded["number of if structures without else"] == 1  # a macro of the project, so the filter keeps it
 
 
+def test_headers_of_this_computer_are_not_used(llvm_dir, tmp_path):
+    case = tmp_path / "demo_1"
+    (case / "demo").mkdir(parents=True)
+    source = case / "demo" / "a.c"
+    source.write_text("#include <stdio.h>\nvoid f(FILE *file) {}\n")
+
+    run(case, llvm_dir, tmp_path / "data")
+
+    functions = read_json(tmp_path / "data" / "metrics" / "demo_1.json.gz")[str(source)]
+    assert "f(FILE *)" not in functions  # the image of this case has no stdio.h, whatever is installed here
+
+
 @pytest.mark.parametrize(
     "directory", ["demo", "work/build", None]
 )  # in the sources, built outside of them, no autotools

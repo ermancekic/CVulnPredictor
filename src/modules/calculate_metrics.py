@@ -325,6 +325,7 @@ def run(instance_dir: Path, llvm_dir: Path, data_dir: Path, *, filter_system_mac
         f"--target={TARGET}",
         "-resource-dir",
         str(builtin_dir),
+        "-nostdlibinc",  # no headers of the computer this runs on, only those of the image
         *(arg for d in system_dirs for arg in ("-isystem", d)),
     ]
     cxx_args = [arg for d in cxx_dirs for arg in ("-isystem", d)]  # go first: <cstdlib> has #include_next <stdlib.h>
