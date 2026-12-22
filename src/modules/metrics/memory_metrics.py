@@ -11,13 +11,14 @@ from clang.cindex import BinaryOperator, Cursor, CursorKind, TypeKind
 
 from .leopard_metrics import called_function, children, libclang_function, pointer_operations, walk
 
-# By the end of the name, so that wrappers such as av_mallocz, png_free, _TIFFmemcpy or uprv_malloc_68 count as well.
+# By the end of the name, so that wrappers such as av_mallocz, png_free, _TIFFmemcpy, g_malloc0 or uprv_malloc_68
+# count as well.
 _MEMORY_FUNCTION_RE = re.compile(
     r"(?:alloca?|allocz|allocp|allocarray|memalign|freep?|mem(?:p?cpy|move|set|dup)|bzero|bcopy|st[rp]n?cpy|strn?cat"
-    r"|strl(?:cpy|cat)|strn?dup|sprintf|snprintf)(?:_\d+)?$",
+    r"|strl(?:cpy|cat)|strn?dup|sprintf|snprintf)(?:_?\d+)?$",
     re.IGNORECASE,
 )
-_QUESTION_RE = re.compile(r"(?:(?:^|_)is_?|Is)[Ff]ree(?:_\d+)?$")  # bitmap_is_free() frees nothing
+_QUESTION_RE = re.compile(r"(?:(?:^|_)is_?|Is)[Ff]ree(?:_?\d+)?$")  # bitmap_is_free() frees nothing
 _CASTS = frozenset(
     {
         CursorKind.CSTYLE_CAST_EXPR,

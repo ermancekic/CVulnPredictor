@@ -222,9 +222,10 @@ SNIPPETS = {
     ),
     "names of memory functions": (
         ".c",
-        "void bzero(void *, unsigned long), *uprv_malloc_68(int), vorbis_free(void *); int bitmap_is_free(int);\n"
-        "void f(void *p) { bzero(p, 8); uprv_malloc_68(8); vorbis_free(p); bitmap_is_free(1); }",
-        {"number of memory function calls": 3},
+        "void bzero(void *, unsigned long), *uprv_malloc_68(int), *g_malloc0(int), vorbis_free(void *);\n"
+        "int bitmap_is_free(int);\n"
+        "void f(void *p) { bzero(p, 8); uprv_malloc_68(8); g_malloc0(8); vorbis_free(p); bitmap_is_free(1); }",
+        {"number of memory function calls": 4},
     ),
     "objects created with one argument": (
         ".cpp",
