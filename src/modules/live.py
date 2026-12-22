@@ -136,7 +136,7 @@ def collect_results(cases, data_dir: Path, setup_logging=None) -> None:
         logging.getLogger().setLevel(logging.WARNING)  # not every update into the log of the run
     analysis = Analysis(load_vulnerabilities(data_dir / "arvo-projects"))
     written, new = None, False
-    while True:
+    while multiprocessing.parent_process().is_alive():  # a killed run cannot end this process
         try:
             case = cases.get(timeout=REFRESH)
         except queue.Empty:

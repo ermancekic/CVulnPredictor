@@ -1,8 +1,12 @@
 import functools
 import json
 import logging
+import multiprocessing
+import queue
 import shutil
+import signal
 import time
+import types
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -52,6 +56,12 @@ def test_errors_of_the_interim_results_reach_the_log(tmp_path):
         time.sleep(0.2)
     view.stop_results()
     assert "Interim results failed at a_1" in log.read_text()
+
+
+def test_collecting_the_results_ends_with_a_killed_run(monkeypatch, tmp_path):
+    monkeypatch.setattr(signal, "signal", lambda *args: None)
+    monkeypatch.setattr(multiprocessing, "parent_process", lambda: types.SimpleNamespace(is_alive=lambda: False))
+    live.collect_results(queue.Queue(), tmp_path)  # went on forever
 
 
 def test_page_serves_the_progress_and_interim_results(monkeypatch, tmp_path, caplog):
