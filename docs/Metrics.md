@@ -125,7 +125,7 @@ every function wins for most metrics. Thresholds run from 0 in fixed steps per m
 
 ## System-macro filter
 
-By default, nodes located in system headers (the image's `/usr/include`, the compiler's builtin headers), nodes
+By default, nodes located in system headers (the image's `/usr/include` and libc++, the compiler's builtin headers), nodes
 produced by expanding macros defined there and references to what they declare are invisible to all product metrics, so
 e.g. the branch inside `assert()` does not raise the cyclomatic complexity. Code of the project that only begins with
 such a macro stays visible, e.g. `bool ok = f(p)`, `NULL == p` or the body of a `TAILQ_FOREACH` loop. Calls of system

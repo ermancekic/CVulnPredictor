@@ -120,6 +120,8 @@ def test_extraction_compiles_copies_without_binaries_and_skips_finished_cases(fa
     (image / "src" / "aac" / "libaac.a").write_bytes(b"!<arch>\n")
     (image / "usr" / "include").mkdir(parents=True)
     (image / "usr" / "include" / "stdio.h").write_text("int printf(const char *, ...);\n")
+    (image / "usr" / "local" / "include" / "c++" / "v1").mkdir(parents=True)
+    (image / "usr" / "local" / "include" / "c++" / "v1" / "string").write_text("namespace std {}\n")
     (image / "work").mkdir()
     (image / "work" / "config.h").write_text("#define HAVE_X 1\n")
     limited = tmp_path / "rate-limited"
@@ -127,7 +129,8 @@ def test_extraction_compiles_copies_without_binaries_and_skips_finished_cases(fa
   pull) [ -e "{limited}" ] || {{ touch "{limited}"; echo "toomanyrequests: pull rate limit" >&2; exit 1; }} ;;
   create) echo c0ffee ;;
   wait) echo 0 ;;
-  cp) path="${{2#*:}}"; COPYFILE_DISABLE=1 tar -C "{image}$(dirname "$path")" -cf - "$(basename "$path")" ;;""")
+  cp) path="${{2#*:}}"; [ -e "{image}$path" ] || {{ echo "Could not find the file $path in c0ffee" >&2; exit 1; }}
+    COPYFILE_DISABLE=1 tar -C "{image}$(dirname "$path")" -cf - "$(basename "$path")" ;;""")
     repositories = tmp_path / "repositories"
     (repositories / "aac_7" / "partial").mkdir(parents=True)  # leftover of an interrupted run
 
@@ -143,6 +146,8 @@ def test_extraction_compiles_copies_without_binaries_and_skips_finished_cases(fa
         "wait c0ffee",
         "cp c0ffee:/src/aac -",
         "cp c0ffee:/usr/include -",
+        "cp c0ffee:/usr/local/include/c++ -",
+        "cp c0ffee:/usr/local/include/x86_64-unknown-linux-gnu -",
         "cp c0ffee:/work -",
         "rm -f -v c0ffee",
         "rmi -f n132/arvo:7-vul",
@@ -151,6 +156,7 @@ def test_extraction_compiles_copies_without_binaries_and_skips_finished_cases(fa
         ".extracted.json",
         "aac/.git/pack",
         "aac/a.c",
+        "include/c++/v1/string",
         "include/stdio.h",
         "work/config.h",
     ]
@@ -159,6 +165,10 @@ def test_extraction_compiles_copies_without_binaries_and_skips_finished_cases(fa
     log.write_text("")
     get_projects.extract("aac", 7, repositories)
     assert log.read_text() == ""  # finished cases are not touched again
+
+    write_json(case / get_projects.MARKER, {"copied": {"/src/aac": True, "/usr/include": True, "/work": True}})
+    get_projects.extract("aac", 7, repositories)
+    assert "create" in log.read_text()  # an older version left out the C++ library
 
 
 def test_missing_folder_is_no_error(fake_docker, tmp_path):

@@ -27,8 +27,8 @@
 
 1. **Preparation**: downloads the newest `arvo.db` and libclang.
 2. **ARVO data**: one JSON per project with its crashes and the code location of each.
-3. **Cases**: for each case in parallel, runs `arvo compile` in its Docker image, copies the sources, `/usr/include`
-   and `/work` without binaries, computes 25 product metrics per function and 7 git process metrics per file (see
+3. **Cases**: for each case in parallel, runs `arvo compile` in its Docker image, copies the sources, the C and C++
+   headers and `/work` without binaries, computes 25 product metrics per function and 7 git process metrics per file (see
    [docs/Metrics.md](docs/Metrics.md)) and deletes the copy and the image again. Cases that crash outside
    `/src/<project>`, e.g. in a library next to the project, are skipped.
 4. **Results**: matches every vulnerability to its function and compares the metrics at the same fuzzing budget, project

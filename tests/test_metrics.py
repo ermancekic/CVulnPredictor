@@ -546,6 +546,24 @@ def test_headers_of_the_project_do_not_replace_those_of_the_system(llvm_dir, tmp
     assert guarded["number of if structures without else"] == 1  # a macro of the project, so the filter keeps it
 
 
+def test_the_cxx_library_is_the_one_of_the_build(llvm_dir, tmp_path):
+    case = tmp_path / "demo_1"
+    files = {
+        "include/c++/9/string": "#error OSS-Fuzz does not build with the library of GCC\n",
+        "include/c++/v1/string": "#include <__config_site>\nnamespace std { struct string { size n; }; }\n",
+        "include/x86_64-unknown-linux-gnu/c++/v1/__config_site": "typedef unsigned long size;\n",
+        "demo/a.cc": "#include <string>\nvoid f(std::string s, size n) {}\n",
+    }
+    for name, text in files.items():
+        (case / name).parent.mkdir(parents=True, exist_ok=True)
+        (case / name).write_text(text)
+
+    run(case, llvm_dir, tmp_path / "data")
+
+    functions = read_json(tmp_path / "data" / "metrics" / "demo_1.json.gz")[str(case / "demo" / "a.cc")]
+    assert "f(std::string, size)" in functions
+
+
 def test_headers_of_this_computer_are_not_used(llvm_dir, tmp_path):
     case = tmp_path / "demo_1"
     (case / "demo").mkdir(parents=True)

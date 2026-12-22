@@ -321,7 +321,9 @@ def run(instance_dir: Path, llvm_dir: Path, data_dir: Path, *, filter_system_mac
 
     include_dir = instance_dir / "include"  # /usr/include of the image
     system_dirs = [str(d) for d in (*sorted(include_dir.glob("*-linux-gnu")), include_dir) if d.is_dir()]
-    cxx_dirs = [str(d) for pattern in ("c++/*", "*-linux-gnu/c++/*") for d in sorted(include_dir.glob(pattern))]
+    libraries = [d for pattern in ("c++/*", "*-linux-gnu/c++/*") for d in sorted(include_dir.glob(pattern))]
+    # libc++ (v1) if it is there, as OSS-Fuzz builds with it; some images also hold the C++ library of GCC
+    cxx_dirs = [str(d) for d in [d for d in libraries if d.name == "v1"] or libraries]
     builtin_dir = resource_dir(llvm_dir)
     resolve_includes = include_resolver(instance_dir, [*cxx_dirs, *system_dirs], str(builtin_dir / "include"))
     base_args = [

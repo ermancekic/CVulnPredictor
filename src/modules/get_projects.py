@@ -1,9 +1,9 @@
 """OSS project extraction: build an ARVO case in its Docker image and copy what the metrics need.
 
-The image n132/arvo:<localID>-vul runs `arvo compile`; afterwards /src/<project>, /usr/include and /work are copied
-from the stopped container to repositories/<project>_<localID>/, without binaries such as build output or seed
-corpora (the git history stays complete). A finished case carries a .extracted.json marker and is skipped later;
-a folder without the marker is the leftover of an interrupted run and is extracted again.
+The image n132/arvo:<localID>-vul runs `arvo compile`; afterwards /src/<project>, /usr/include, the C++ library of its
+clang and /work are copied from the stopped container to repositories/<project>_<localID>/, without binaries such as
+build output or seed corpora (the git history stays complete). A finished case carries a .extracted.json marker and is
+skipped later; a folder without the marker is the leftover of an interrupted run and is extracted again.
 """
 
 import functools
@@ -16,7 +16,7 @@ import threading
 import zlib
 from pathlib import Path
 
-from . import write_json
+from . import read_json, write_json
 
 IMAGE = "n132/arvo:{local_id}-vul"  # Docker Hub, as referenced by arvo.db
 MARKER = ".extracted.json"
@@ -127,7 +127,15 @@ def extract(
     `on_stage` is called with "pull", "build" and "copy" when these begin; once `stopped` is set, no pull is repeated.
     """
     dest = repositories_dir / f"{project}_{local_id}"
-    if (dest / MARKER).exists():
+    targets = {
+        f"/src/{project}": dest,
+        "/usr/include": dest,
+        "/usr/local/include/c++": dest / "include",  # libc++; many images hold no other C++ library
+        "/usr/local/include/x86_64-unknown-linux-gnu": dest / "include",  # and its configuration, since clang 18
+        "/work": dest,
+    }
+    marker = dest / MARKER
+    if marker.exists() and read_json(marker)["copied"].keys() == targets.keys():  # an older version copied less
         return dest
     shutil.rmtree(dest, ignore_errors=True)
     image = IMAGE.format(local_id=local_id)
@@ -152,7 +160,7 @@ def extract(
             logging.warning("%s: 'arvo compile' failed, copying the sources anyway", image)
         on_stage("copy")
         dest.mkdir(parents=True)
-        copied = {source: _copy(container, source, dest) for source in (f"/src/{project}", "/usr/include", "/work")}
+        copied = {source: _copy(container, source, target) for source, target in targets.items()}
         if not copied[f"/src/{project}"]:
             logging.warning("%s has no /src/%s", image, project)
         write_json(dest / MARKER, {"image": image, "compiled": compiled, "copied": copied})
