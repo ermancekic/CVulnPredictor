@@ -71,6 +71,18 @@ def load_cases(projects_dir: Path) -> list[tuple[str, int]]:
     return cases
 
 
+def check_settings(with_system_macros: bool) -> None:
+    """Stop if data/metrics holds cases that were measured in another way than this run would measure the others."""
+    path = DATA_DIR / "metrics" / "settings.json"
+    settings = {"metrics_version": calculate_metrics.METRICS_VERSION, "with_system_macros": with_system_macros}
+    if any(path.parent.glob("*.json.gz")) and (read_json(path) if path.exists() else None) != settings:
+        raise SystemExit(
+            f"The cases in {path.parent} were measured with another --with-system-macros setting or an older version "
+            "of the metrics. Delete this folder to measure them again, or use a separate checkout."
+        )
+    write_json(path, settings)
+
+
 def process_cases(
     cases, llvm_dir: Path, workers: int, *, filter_system_macros: bool, keep: bool, port: int | None = None
 ) -> None:
@@ -164,6 +176,7 @@ def main() -> None:
     if args.results_only:
         analyse(args.workers)
         return
+    check_settings(args.with_system_macros)
     started = time.perf_counter()
     try:
         arvo_db = ROOT / "arvo.db"

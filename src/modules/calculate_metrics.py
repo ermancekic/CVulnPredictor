@@ -30,6 +30,8 @@ from .metrics import project_metrics
 from .metrics.improving_fuzzing_metrics import calculate_loc
 from .prepare_projects import LLVM_VERSION
 
+METRICS_VERSION = 2  # raise it when a change gives other values, so that main.py never mixes them with older ones
+
 PRODUCT_METRICS = {
     "lines of code": calculate_loc,
     "cyclomatic complexity": leopard.calculate_cyclomatic_complexity,

@@ -84,6 +84,20 @@ def test_ctrl_c_reaches_the_cases_in_progress(pipeline, monkeypatch, tmp_path):
         process(tmp_path, workers=1)
 
 
+def test_cases_measured_in_different_ways_do_not_mix(pipeline, tmp_path):
+    metrics = tmp_path / "data" / "metrics"
+    main.check_settings(with_system_macros=True)  # nothing measured yet, so the next run may choose anew
+    main.check_settings(with_system_macros=False)
+    write_json(metrics / "demo_1.json.gz", {})
+    main.check_settings(with_system_macros=False)  # a restart
+
+    with pytest.raises(SystemExit, match="--with-system-macros"):
+        main.check_settings(with_system_macros=True)
+    (metrics / "settings.json").unlink()  # as measured before there was a version
+    with pytest.raises(SystemExit, match="older version"):
+        main.check_settings(with_system_macros=False)
+
+
 def test_only_crashes_in_the_sources_of_the_project_are_processed(tmp_path):
     def crash(local_id, file):
         return {"localID": local_id, "location": {"file": file}}

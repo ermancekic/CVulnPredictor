@@ -56,8 +56,9 @@ Only the cases in progress are on disk. A new case waits until 20 GB are free fo
 small disk makes the run slower; only a few images are larger (LibreOffice: 26 GB compressed). Docker Hub allows 100 anonymous image pulls per hour, `docker login` raises the limit.
 `arvo.db` is downloaded once; delete it to switch to a newer ARVO release.
 
-Results land in `data/general/` (open `report.html` for the overview), logs in `logs/`. Finished cases are not recomputed, so use a separate checkout for
-each `--with-system-macros` setting and delete `data/metrics/` after a change of the metrics.
+Results land in `data/general/` (open `report.html` for the overview), logs in `logs/`. Finished cases are not
+recomputed. A run therefore stops if those in `data/metrics/` were measured with another `--with-system-macros` setting
+or an older version of the metrics: use a separate checkout or delete the folder.
 
 ## Further analyses
 
