@@ -68,16 +68,11 @@ TARGET = "x86_64-unknown-linux-gnu"
 SOURCE_SUFFIXES = (".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".hh", ".hxx")
 _CXX_SUFFIXES = (".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx")
 _HEADER_SUFFIXES = (".h", ".hh", ".hpp", ".hxx", ".h++")
-_CXX_HINTS = (
-    "template<",
-    "namespace ",
-    "class ",
-    "std::",
-    "using ",
-    "#include <vector>",
-    "#include <string>",
-    "#include <array>",
-    "#include <cstdint>",
+_TEXT_RE = re.compile(r'"(?:\\.|[^"\\\n])*"|//[^\n]*|/\*.*?(?:\*/|\Z)', re.DOTALL)  # strings and comments
+_CXX_RE = re.compile(
+    r"\w::\w|\btemplate\s*<|^\s*(?:(?:enum\s+)?class\s+\w|(?:inline\s+)?namespace\b|using\s+\w)"
+    r"|#\s*include\s*<(?:vector|string|array|cstdint)>",
+    re.MULTILINE,
 )
 _INCLUDE_RE = re.compile(r'#\s*include\s*([<"])([^">]+)[">]')
 _FUNCTION_KINDS = {
@@ -131,10 +126,9 @@ def _index() -> cindex.Index:
 def _is_cxx(path: str) -> bool:
     if path.endswith(_CXX_SUFFIXES):
         return True
-    if path.endswith(".h"):  # .h is shared by C and C++; look for C++ constructs
+    if path.endswith(".h"):  # .h is shared by C and C++; look for C++ constructs, but not for "using the" in a comment
         with open(path, encoding="utf-8", errors="ignore") as f:
-            sample = f.read(4000)
-        return any(hint in sample for hint in _CXX_HINTS)
+            return _CXX_RE.search(_TEXT_RE.sub("", f.read())) is not None
     return False
 
 

@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from modules import read_json
-from modules.calculate_metrics import PRODUCT_METRICS, function_name, iter_functions, parse_file, run
+from modules.calculate_metrics import PRODUCT_METRICS, _is_cxx, function_name, iter_functions, parse_file, run
 from modules.metrics.project_metrics import PROCESS_METRICS, repository_history
 
 # fixture in tests/src, metric, expected value for each function in source order
@@ -305,6 +305,21 @@ def test_functions_are_found_and_named_apart(functions):
         "operator-(const Point &, const Point &)",
         "BigEndian<T>::operator type-parameter-0-0()",  # see _is_vulnerable
     ]
+
+
+@pytest.mark.parametrize(
+    ("code", "cxx"),
+    [
+        ('/* Written using the class std::string.\n   namespace x */ int f(void); char *s = "std::string";\n', False),
+        ('void f(int x) { __asm__("nop" ::"r"(x)); }\nstruct s { int class; };\n', False),
+        ("/*" + " license" * 1000 + " */\nclass C {\n};\n", True),  # was not found behind a long comment
+        ("template <typename T> T f(T x) { return x; }\n", True),
+        ("inline int f() { return ns::g(); }\n", True),
+    ],
+)
+def test_language_of_a_header(tmp_path, code, cxx):
+    (tmp_path / "x.h").write_text(code)
+    assert _is_cxx(str(tmp_path / "x.h")) == cxx
 
 
 def test_deep_expressions_stay_below_the_recursion_limit(functions, tmp_path):
