@@ -19,6 +19,7 @@ history of the deleted file.
 """
 
 import logging
+import os
 import re
 import subprocess
 from collections import Counter
@@ -39,8 +40,12 @@ _YEAR = 365 * 24 * 3600
 def repository_history(root: str) -> dict[str, dict[str, int]]:
     """Process metrics of every file in the history of the repository at `root`, keyed by its path today."""
     log = subprocess.run(
-        ["git", "log", "--no-merges", "--raw", "--numstat", "-M", "-z", "--format=%x01%x1f%ae%x1f%ct%x1f%s"],
+        # The repository comes out of an image, and its .git/config may name programs: to check signatures and to fetch
+        # missing objects. Neither may start on this computer, so signatures are ignored and no transport is allowed.
+        ["git", "-c", "log.showSignature=false", "log", "--no-merges", "--raw", "--numstat", "-M", "-z"]
+        + ["--format=%x01%x1f%ae%x1f%ct%x1f%s"],
         cwd=root,
+        env=os.environ | {"GIT_ALLOW_PROTOCOL": ""},
         capture_output=True,
         text=True,
         encoding="utf-8",

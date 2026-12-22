@@ -373,6 +373,11 @@ def _git_repo(path):
     return git
 
 
+def _hash_object(repo, path):
+    command = ["git", "hash-object", "-t", "commit", "-w", str(path)]
+    return subprocess.run(command, cwd=repo, check=True, capture_output=True, text=True).stdout.strip()
+
+
 def _shin(history):
     return {metric: history[metric] for metric in ("NumChanges", "LinesChanged", "LinesNew", "NumDevs")}
 
@@ -451,6 +456,40 @@ def test_fixes_recent_changes_and_minor_developers(tmp_path):
     assert history["NumFixes"] == 6
     assert history["NumRecentChanges"] == 12
     assert (history["NumDevs"], history["NumMinorDevs"]) == (2, 1)
+
+
+@pytest.mark.parametrize("way", ["signature", "missing object"])
+def test_the_git_settings_of_an_image_start_no_program_here(tmp_path, way):
+    repo = tmp_path / "repo"
+    git = _git_repo(repo)
+    (repo / "a.c").write_text("int a;\n")
+    git("add", "a.c")
+    git("commit", "-qm", "add")
+    program = tmp_path / "program"
+    program.write_text(f'#!/bin/sh\ntouch "{tmp_path / "started"}"\n')
+    program.chmod(0o755)
+    if way == "signature":
+        commit = subprocess.run(["git", "cat-file", "commit", "HEAD"], cwd=repo, capture_output=True, text=True).stdout
+        signature = "gpgsig -----BEGIN PGP SIGNATURE-----\n \n x\n -----END PGP SIGNATURE-----\n\n"
+        (tmp_path / "signed").write_text(commit.replace("\n\n", "\n" + signature, 1))
+        git("config", "log.showSignature", "true")
+        git("config", "gpg.program", str(program))
+        git("update-ref", "HEAD", _hash_object(repo, tmp_path / "signed"))
+    else:
+        for name, value in {
+            "core.repositoryformatversion": "1",
+            "extensions.partialClone": "origin",
+            "remote.origin.promisor": "true",
+            "remote.origin.url": f"ext::{program}",
+            "protocol.ext.allow": "always",
+        }.items():
+            git("config", name, value)
+        blob = subprocess.run(["git", "rev-parse", "HEAD:a.c"], cwd=repo, capture_output=True, text=True).stdout.strip()
+        (repo / ".git" / "objects" / blob[:2] / blob[2:]).unlink()
+
+    repository_history(str(repo))
+
+    assert not (tmp_path / "started").exists()
 
 
 def test_headers_are_found_like_in_the_build_of_the_image(llvm_dir, tmp_path):
