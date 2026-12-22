@@ -1,4 +1,6 @@
+import functools
 import json
+import logging
 import shutil
 import time
 import urllib.error
@@ -31,6 +33,25 @@ def test_status_follows_the_cases(tmp_path):
     assert [(case["case"], case["stage"]) for case in status["running"]] == [("a_2", "build")]
     assert status["hours_left"] > 0 and status["results"] is None
     assert view.progress().startswith("2 of 4 cases, about ")
+
+
+def _log_to(path: Path) -> None:
+    """Stands in for main.setup_logging; runs in the process that collects the results."""
+    logging.basicConfig(filename=path, force=True)
+
+
+def test_errors_of_the_interim_results_reach_the_log(tmp_path):
+    (tmp_path / "metrics").mkdir()
+    (tmp_path / "metrics" / "a_1.json.gz").write_bytes(b"broken")
+    log = tmp_path / "errors.log"
+    view = live.Live(["a_1"], set(), tmp_path)
+    view.start(0, functools.partial(_log_to, log))
+    for _ in range(150):
+        if log.exists() and "Interim results failed at a_1" in log.read_text():
+            break
+        time.sleep(0.2)
+    view.stop_results()
+    assert "Interim results failed at a_1" in log.read_text()
 
 
 def test_page_serves_the_progress_and_interim_results(monkeypatch, tmp_path, caplog):

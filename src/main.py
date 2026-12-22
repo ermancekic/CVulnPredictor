@@ -95,7 +95,7 @@ def process_cases(
     logging.info("%d of %d cases need metrics, using %d workers", len(todo), len(cases), workers)
     view = live.Live([f"{p}_{i}" for p, i in cases], {f"{p}_{i}" for p, i in todo}, DATA_DIR)
     if port is not None:
-        view.start(port)
+        view.start(port, setup_logging)
     disk, active, stopped = threading.Condition(), 0, threading.Event()
     spawn = multiprocessing.get_context("spawn")  # forking would copy the locks the other threads hold
 

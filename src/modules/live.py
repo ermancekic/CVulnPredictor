@@ -69,15 +69,17 @@ class Live:
         hours = f", about {status['hours_left']:.1f} h left" if status["hours_left"] is not None else ""
         return f"{ended} of {len(status['states'])} cases{hours}"
 
-    def start(self, port: int) -> None:
-        """Serve the page on this computer only and start to collect the results."""
+    def start(self, port: int, setup_logging=None) -> None:
+        """Serve the page on this computer only and start to collect the results in a process with `setup_logging`."""
         context = multiprocessing.get_context("spawn")
         self._results = context.Queue()
         self._results.cancel_join_thread()  # entries that nobody reads any more must not keep the program from ending
         for case, state in self._states.items():
             if state == "d":  # measured by an earlier run
                 self._results.put(case)
-        self._collector = context.Process(target=collect_results, args=(self._results, self.data_dir), daemon=True)
+        self._collector = context.Process(
+            target=collect_results, args=(self._results, self.data_dir, setup_logging), daemon=True
+        )
         self._collector.start()
         try:
             server = ThreadingHTTPServer(("127.0.0.1", port), self._handler())
@@ -126,9 +128,12 @@ class Live:
         return Handler
 
 
-def collect_results(cases, data_dir: Path) -> None:
+def collect_results(cases, data_dir: Path, setup_logging=None) -> None:
     """Add every case that arrives in the queue `cases` to the interim results; runs in a process of its own."""
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl+C is handled by the main process
+    if setup_logging:
+        setup_logging()
+        logging.getLogger().setLevel(logging.WARNING)  # not every update into the log of the run
     analysis = Analysis(load_vulnerabilities(data_dir / "arvo-projects"))
     written, new = None, False
     while True:
