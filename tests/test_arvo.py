@@ -243,6 +243,14 @@ def test_pull_waits_while_the_docker_command_is_missing(monkeypatch, fake_docker
     assert stopped.pauses == [60, 60]
 
 
+@pytest.mark.parametrize("answer", ["echo {0}/images", "echo {0}/only-in-the-vm", "exit 1"])
+def test_free_space_is_measured_where_docker_keeps_its_images(fake_docker, tmp_path, answer):
+    (tmp_path / "images").mkdir()
+    fake_docker(f"info) {answer.format(tmp_path)} ;;")
+    expected = str(tmp_path / "images") if "images" in answer else "/"
+    assert get_projects.docker_dir.__wrapped__() == expected  # without the cache
+
+
 def test_an_interrupted_pull_is_not_repeated(fake_docker):
     log = fake_docker('pull) echo "context canceled" >&2; exit 130 ;;')  # Ctrl+C also reaches the docker command
     stopped = threading.Event()

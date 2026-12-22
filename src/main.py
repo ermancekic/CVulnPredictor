@@ -55,8 +55,8 @@ def setup_logging() -> None:
 
 
 def free_disk() -> int:
-    """Free bytes on the system disk, where Docker keeps its images, and on the disk of repositories/."""
-    return min(shutil.disk_usage(path).free for path in ("/", REPOSITORIES_DIR))
+    """Free bytes on the disk where Docker keeps its images and on the disk of repositories/."""
+    return min(shutil.disk_usage(path).free for path in (get_projects.docker_dir(), REPOSITORIES_DIR))
 
 
 def load_cases(projects_dir: Path) -> list[tuple[str, int]]:

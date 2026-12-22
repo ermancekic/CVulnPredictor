@@ -6,7 +6,9 @@ corpora (the git history stays complete). A finished case carries a .extracted.j
 a folder without the marker is the leftover of an interrupted run and is extracted again.
 """
 
+import functools
 import logging
+import os
 import shutil
 import subprocess
 import tarfile
@@ -32,6 +34,17 @@ def _is_docker_up() -> bool:
         return _docker("version", check=False).returncode == 0
     except FileNotFoundError:  # Docker Desktop removes the command while it updates itself
         return False
+
+
+@functools.cache
+def docker_dir() -> str:
+    """The directory where Docker keeps its images, on servers often a disk of its own. "/" if that is unknown or, as on
+    macOS, in a virtual machine, whose disk is a file on the system disk."""
+    try:
+        directory = _docker("info", "-f", "{{.DockerRootDir}}", check=False, timeout=60).stdout.strip()
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        directory = ""
+    return directory if os.path.isdir(directory) else "/"
 
 
 def _pull(image: str, stopped: threading.Event) -> None:
