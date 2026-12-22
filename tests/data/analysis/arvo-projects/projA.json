@@ -32,7 +32,7 @@
  {
   "localID": 4,
   "location": {
-   "file": "/projA/../projA/src/c.cpp",
+   "file": "/projA/src/c.cpp",
    "function": "operator<<(std::ostream&, int)"
   },
   "crash_type": "x",

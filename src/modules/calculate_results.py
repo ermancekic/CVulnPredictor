@@ -164,21 +164,13 @@ def parameter_count(signature: str) -> int | None:
     return None if any(t.endswith("...") and t != "..." for t in types) else len(types)
 
 
-def normalize_location(path: str) -> str:
-    """Drop everything up to the last '..' and empty or '.' segments: '/a/../src/x.h' -> 'src/x.h'."""
-    parts = [seg for seg in path.replace("\\", "/").split("/") if seg not in ("", ".")]
-    if ".." in parts:
-        parts = parts[len(parts) - parts[::-1].index("..") :]
-    return "/".join(parts)
-
-
 def load_vulnerabilities(arvo_dir: Path) -> dict[str, tuple[str, str, int | None]]:
     """Case name (<project>_<localID>) -> (file path, bare function name, parameter count) of its vulnerability."""
     vulnerabilities = {}
     for path in arvo_dir.glob("*.json"):
         for crash in read_json(path):
             location = crash.get("location") or {}
-            file, function = normalize_location(location.get("file") or ""), location.get("function") or ""
+            file, function = (location.get("file") or "").lstrip("/"), location.get("function") or ""
             if crash.get("localID") and file and function:
                 vulnerabilities[f"{path.stem}_{crash['localID']}"] = (
                     file,
@@ -190,7 +182,6 @@ def load_vulnerabilities(arvo_dir: Path) -> dict[str, tuple[str, str, int | None
 
 def _is_vulnerable(code_path: str, signature: str, vulnerability) -> bool:
     file, function, parameters = vulnerability
-    code_path = code_path.replace("\\", "/")
     if not (code_path == file or code_path.endswith("/" + file)):
         return False
     name = base_function_name(signature)

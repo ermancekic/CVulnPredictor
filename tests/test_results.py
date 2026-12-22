@@ -18,7 +18,6 @@ from modules.calculate_results import (
     calculate_time_stats,
     found_by_metric,
     highest_scores,
-    normalize_location,
     overlap_matrix,
     parameter_count,
     state_value,
@@ -54,14 +53,6 @@ def test_every_metric_has_a_threshold_step():
 def test_signature_parsing(signature, name, parameters):
     assert base_function_name(signature) == name
     assert parameter_count(signature) == parameters
-
-
-@pytest.mark.parametrize(
-    ("path", "normalized"),
-    [("/aac/libSBRdec/src/env_extr.cpp", "aac/libSBRdec/src/env_extr.cpp"), ("/a/../b/./c//d.h", "b/c/d.h")],
-)
-def test_location_normalization(path, normalized):
-    assert normalize_location(path) == normalized
 
 
 def test_vulnerable_file_must_match_whole_path_components():
