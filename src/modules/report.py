@@ -625,7 +625,12 @@ def _cost(r: _Results) -> str:
     known = {re.sub(r"[^0-9A-Za-z_]+", "_", m).strip("_"): m for m in [*FAMILY, *r.states]}
     rows = sorted(
         (
-            (known.get(slug, slug), stats["median"], stats["total"], round(stats["total"] / stats["average"]))
+            (
+                known.get(slug, slug.replace("_", " ")),
+                stats["median"],
+                stats["total"],
+                round(stats["total"] / stats["average"]),
+            )
             for slug, stats in r.times.items()
             if slug != "main" and min(stats.get("total", 0), stats.get("median", 0), stats.get("average", 0)) > 0
         ),

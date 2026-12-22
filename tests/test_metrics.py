@@ -8,6 +8,7 @@ import pytest
 
 from modules import read_json
 from modules.calculate_metrics import PRODUCT_METRICS, _is_cxx, function_name, iter_functions, parse_file, run
+from modules.metrics import leopard_metrics
 from modules.metrics.project_metrics import PROCESS_METRICS, repository_history
 
 # fixture in tests/src, metric, expected value for each function in source order
@@ -339,6 +340,17 @@ def test_deep_expressions_stay_below_the_recursion_limit(functions, tmp_path):
     assert values["cyclomatic complexity"] == 1
 
 
+def test_a_long_else_if_chain_is_walked_only_once(functions, monkeypatch, tmp_path):
+    (tmp_path / "chain.c").write_text("int f(int a) { " + " else ".join(["if (a) a--;"] * 100) + " return a; }\n")
+    (chain,) = functions(tmp_path / "chain.c")
+    walk, visited = leopard_metrics.walk, []
+    nodes = sum(1 for _ in walk(chain))
+    monkeypatch.setattr(leopard_metrics, "walk", lambda cursor: (visited.append(node) or node for node in walk(cursor)))
+
+    assert PRODUCT_METRICS["maximum of control dependent control structures"](chain) == 100
+    assert len(visited) <= nodes  # was 50 times as many, which took minutes for a chain of 800
+
+
 def _git_repo(path):
     path.mkdir()
     # --follow tracks one file name in commit-date order, so commits need distinct, increasing dates
@@ -554,5 +566,5 @@ def test_run_writes_metrics_timings_and_missing_includes(llvm_dir, tmp_path):
     assert functions["guarded(int)"]["number of if structures without else"] == 0  # sysonly.h is a system header
     assert read_json(data / "logs" / "missing_includes" / "demo_1.json") == {str(source): ["nowhere.h"]}
     with np.load(data / "times" / "demo_1.npz") as times:
-        assert set(times.files) == set(PRODUCT_METRICS) | set(PROCESS_METRICS)
+        assert set(times.files) == set(PRODUCT_METRICS) | set(PROCESS_METRICS) | {"syntax tree"}
         assert len(times["lines of code"]) == 2

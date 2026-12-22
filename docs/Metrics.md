@@ -4,6 +4,7 @@ Product metrics are computed per function on the libclang AST (`src/modules/metr
 `improving_fuzzing_metrics.py`, `memory_metrics.py`, `complexity_metrics.py`), process metrics per file from git
 (`project_metrics.py`). Control statements are
 `if`, `for`, `while`, `do`, C++ range-based `for` and `switch`; loops are all of them except `if` and `switch`.
+The syntax tree of a function is read once for all product metrics; the timings list this separately as `syntax tree`.
 
 ## Size and complexity
 

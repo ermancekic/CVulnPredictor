@@ -146,8 +146,12 @@ def is_short_conditional(cursor) -> bool:
     return len(nodes) == 4 and nodes[0] == nodes[1] == nodes[2]
 
 
+@functools.cache
 def children(cursor) -> list:
-    """The child cursors as the metrics see them (without filtered system code)."""
+    """The child cursors as the metrics see them (without filtered system code).
+
+    Every metric walks the same tree, so it is remembered; calculate_metrics empties the cache for each function.
+    """
     nodes = list(cursor.get_children())
     if len(nodes) == 4 and is_short_conditional(cursor):
         nodes = [nodes[0], nodes[3]]
@@ -233,16 +237,22 @@ def _for_header_semicolons(cursor) -> tuple[int, int] | None:
     return (semicolons[0], semicolons[1]) if len(semicolons) == 2 else None
 
 
-def _count_outermost_containing(cursor, kinds) -> int:
-    """Number of outermost `kinds` statements that contain at least one further `kinds` statement."""
-    count, stack = 0, [cursor]
+def _outermost(cursor, kinds):
+    """Yield the `kinds` statements that are not inside another one."""
+    stack = [cursor]
     while stack:
         node = stack.pop()
         if node.kind in kinds:
-            count += any(n.kind in kinds for child in children(node) for n in walk(child))
+            yield node
         else:
             stack.extend(children(node))
-    return count
+
+
+def _count_outermost_containing(cursor, kinds) -> int:
+    """Number of outermost `kinds` statements that contain at least one further `kinds` statement."""
+    return sum(
+        any(n.kind in kinds for child in children(node) for n in walk(child)) for node in _outermost(cursor, kinds)
+    )
 
 
 # --- Function metrics ----------------------------------------------------------------------------------------------
@@ -395,9 +405,8 @@ def calculate_maximum_nesting_level_of_control_structures(cursor) -> int:
 
 def calculate_maximum_of_control_dependent_control_structures(cursor) -> int:
     """Largest number of control structures within one control structure's subtree (itself included)."""
-    return max(
-        (sum(n.kind in CONTROL_KINDS for n in walk(node)) for node in walk(cursor) if node.kind in CONTROL_KINDS),
-        default=0,
+    return max(  # only of the outermost ones, as those inside them contain fewer
+        (sum(n.kind in CONTROL_KINDS for n in walk(node)) for node in _outermost(cursor, CONTROL_KINDS)), default=0
     )
 
 

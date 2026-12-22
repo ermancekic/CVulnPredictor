@@ -2,7 +2,8 @@
 
 Every C/C++ file of the project sources is parsed with libclang. The output data/metrics/<case>.json.gz maps each
 file to its process metrics ("__project_metrics__") and to the product metrics of every function defined in it. The
-time spent on each metric is stored in data/times/<case>.npz (one array of seconds per metric).
+time spent on each metric, and on reading the syntax tree for all of them, is stored in data/times/<case>.npz (one array
+of seconds each).
 """
 
 import ctypes
@@ -264,6 +265,11 @@ def source_files(root: Path) -> list[str]:
 
 
 def _measure(cursor, timings: dict[str, list[float]]) -> dict[str, int]:
+    leopard.children.cache_clear()
+    started = time.perf_counter()
+    for _ in leopard.walk(cursor):  # reads the syntax tree once for all metrics
+        pass
+    timings["syntax tree"].append(time.perf_counter() - started)
     values = {}
     for metric, calculate in PRODUCT_METRICS.items():
         started = time.perf_counter()
