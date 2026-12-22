@@ -302,6 +302,8 @@ def test_functions_are_found_and_named_apart(functions):
         "b::Parser::parse(int)",
         "Box<T>::get()",
         "Box<T *>::get()",
+        "operator-(const Point &, const Point &)",
+        "BigEndian<T>::operator type-parameter-0-0()",  # see _is_vulnerable
     ]
 
 

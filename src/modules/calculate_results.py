@@ -152,12 +152,16 @@ def _split_top_level(s: str) -> list[str]:
 
 
 def parameter_count(signature: str) -> int | None:
-    """Number of parameters, None if the signature has no parameter list (e.g. C frames in stack traces)."""
+    """Number of parameters, None if it is open: the signature has no parameter list (e.g. C frames in stack traces) or
+    one with a parameter pack, as in 'log(Args &&...)'."""
     s = signature.strip()
     if (parameters := _parameter_list(s)) is None:
         return None
     inner = s[parameters[0] + 1 : parameters[1]].strip()
-    return 0 if inner in ("", "...") else len(_split_top_level(inner))
+    if inner in ("", "..."):
+        return 0
+    types = _split_top_level(inner)
+    return None if any(t.endswith("...") and t != "..." for t in types) else len(types)
 
 
 def normalize_location(path: str) -> str:
@@ -187,7 +191,11 @@ def load_vulnerabilities(arvo_dir: Path) -> dict[str, tuple[str, str, int | None
 def _is_vulnerable(code_path: str, signature: str, vulnerability) -> bool:
     file, function, parameters = vulnerability
     code_path = code_path.replace("\\", "/")
-    if not (code_path == file or code_path.endswith("/" + file)) or base_function_name(signature) != function:
+    if not (code_path == file or code_path.endswith("/" + file)):
+        return False
+    name = base_function_name(signature)
+    # libclang calls `operator T()` of a template 'operator type-parameter-0-0', the stack trace e.g. 'operator int'
+    if name != function and not ("type-parameter-" in name and function.startswith("operator ")):
         return False
     return parameters is None or parameter_count(signature) in (None, parameters)
 

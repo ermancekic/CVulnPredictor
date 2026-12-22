@@ -47,6 +47,8 @@ def test_every_metric_has_a_threshold_step():
         ("sbrDecoder_Parse", "sbrDecoder_Parse", None),  # C frames in stack traces have no parameter list
         ("handle_operator_token(int)", "handle_operator_token", 1),  # was cut to "operator_token"
         ("qsort_r(void*, unsigned long, int (*)(void const*, void const*), void*)", "qsort_r", 4),  # was "(*)"
+        ("log(char const*, ...)", "log", 2),
+        ("A<T>::sanitize(C *, Ts &&...)", "sanitize", None),  # a parameter pack takes any number of arguments
     ],
 )
 def test_signature_parsing(signature, name, parameters):
@@ -67,6 +69,20 @@ def test_vulnerable_file_must_match_whole_path_components():
     assert _is_vulnerable("/repos/p_1/foo/bar.c", "parse(int)", vulnerability)
     assert not _is_vulnerable("/repos/p_1/libfoo/bar.c", "parse(int)", vulnerability)
     assert not _is_vulnerable("/repos/p_1/foo/bar.c", "parse(int, int)", vulnerability)
+
+
+def test_vulnerable_functions_of_templates_are_recognised():
+    def matches(signature, crash):  # the name that libclang gives the template, the one in the stack trace
+        vulnerability = ("hb/be.hh", base_function_name(crash), parameter_count(crash))
+        return _is_vulnerable("/repos/hb_1/hb/be.hh", signature, vulnerability)
+
+    conversion = "BEInt<unsigned short, 2>::operator unsigned short() const"
+    assert matches("BEInt<Type, 2>::operator type-parameter-0-0()", conversion)
+    assert not matches("BEInt<Type, 2>::set(Type)", conversion)
+    assert not matches("Flag::operator bool()", conversion)
+    assert matches("A<T>::sanitize(C *, Ts &&...)", "bool A<int>::sanitize<>(C*) const")
+    assert matches("A<T>::sanitize(C *, Ts &&...)", "bool A<int>::sanitize<int, int>(C*, int&&, int&&) const")
+    assert not matches("A<T>::sanitize(C *, int)", "bool A<int>::sanitize<>(C*) const")
 
 
 def test_sweep_stops_once_no_vulnerability_is_flagged():

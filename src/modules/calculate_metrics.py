@@ -96,6 +96,7 @@ _CONTAINER_KINDS = {
     CursorKind.UNION_DECL,
     CursorKind.CLASS_TEMPLATE,
     CursorKind.CLASS_TEMPLATE_PARTIAL_SPECIALIZATION,
+    CursorKind.FRIEND_DECL,  # friend bool operator==(...) { ... }
 }
 
 
