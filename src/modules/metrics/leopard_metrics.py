@@ -55,15 +55,12 @@ _UNKNOWN_TYPES = frozenset({TypeKind.DEPENDENT, TypeKind.UNEXPOSED, TypeKind.INV
 
 def attach_system_macro_filter(tu) -> None:
     """Index the expansions of system-header macros of `tu` (needs -detailed-preprocessing-record)."""
-    top_level = list(tu.cursor.get_children())  # macro cursors only ever appear directly below the TU
-    in_system_header: dict[str, bool] = {}
-    for cursor in top_level:
-        if cursor.kind == CursorKind.MACRO_DEFINITION and cursor.spelling:
-            in_system_header.setdefault(cursor.spelling, cursor.location.is_in_system_header)  # first definition wins
-
     spans_by_file: dict[str, list[tuple[int, int, int, int]]] = {}
-    for cursor in top_level:
-        if cursor.kind == CursorKind.MACRO_INSTANTIATION and in_system_header.get(cursor.spelling):
+    for cursor in tu.cursor.get_children():  # macro cursors only ever appear directly below the TU
+        if cursor.kind != CursorKind.MACRO_INSTANTIATION:
+            continue
+        definition = cursor.referenced  # the one in force here; None for built-in macros such as __LINE__
+        if definition is not None and definition.location.is_in_system_header:
             start, end = cursor.extent.start, cursor.extent.end
             if start.file and end.file:
                 spans_by_file.setdefault(start.file.name, []).append((start.line, start.column, end.line, end.column))
@@ -79,22 +76,20 @@ def attach_system_macro_filter(tu) -> None:
     tu.system_macro_filter = index
 
 
-def _in_system_macro(location, index) -> bool:
-    if location.file is None or (entry := index.get(location.file.name)) is None:
+def _in_system_macro(extent, index) -> bool:
+    """Whether a single system macro produced all of `extent`.
+
+    Code of the project may begin with such a macro: `bool` in `bool ok = f(p);`, `TAILQ_FOREACH(...)` before the body
+    of a loop, `NULL` in `NULL == p`.
+    """
+    start, end = extent.start, extent.end
+    if start.file is None or (entry := index.get(start.file.name)) is None:
         return False
     spans, start_lines, max_end_lines = entry
-    line, column = location.line, location.column
-    last = bisect_right(start_lines, line)  # spans starting after `line` cannot contain it ...
-    first = bisect_left(max_end_lines, line, 0, last)  # ... and neither can spans ending before it
-    for start_line, start_column, end_line, end_column in spans[first:last]:
-        if start_line == end_line:
-            if line == start_line and start_column <= column <= end_column:
-                return True
-        elif (line == start_line and column >= start_column) or (line == end_line and column <= end_column):
-            return True
-        elif start_line < line < end_line:
-            return True
-    return False
+    last = bisect_right(start_lines, start.line)  # spans starting after the line cannot contain it ...
+    first = bisect_left(max_end_lines, start.line, 0, last)  # ... and neither can spans ending before it
+    begin, stop = (start.line, start.column), (end.line, end.column)
+    return any(span[:2] <= begin and stop <= span[2:] for span in spans[first:last])
 
 
 def _ignored(cursor, index) -> bool:
@@ -105,7 +100,7 @@ def _ignored(cursor, index) -> bool:
     if cursor.kind not in (CursorKind.CALL_EXPR, CursorKind.UNEXPOSED_EXPR) and (ref := cursor.referenced) is not None:
         if ref.location.is_in_system_header:
             return True
-    return _in_system_macro(cursor.location, index)
+    return _in_system_macro(cursor.extent, index)
 
 
 def _visible(cursor) -> list:

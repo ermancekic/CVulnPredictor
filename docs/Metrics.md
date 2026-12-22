@@ -126,7 +126,8 @@ every function wins for most metrics. Thresholds run from 0 in fixed steps per m
 
 By default, nodes located in system headers (the image's `/usr/include`, the compiler's builtin headers), nodes
 produced by expanding macros defined there and references to what they declare are invisible to all product metrics, so
-e.g. the branch inside `assert()` does not raise the cyclomatic complexity. Calls of system functions stay visible,
-unless they are macros, such as glibc's `alloca`. Lines of code and Halstead volume count the code as written. Without
+e.g. the branch inside `assert()` does not raise the cyclomatic complexity. Code of the project that only begins with
+such a macro stays visible, e.g. `bool ok = f(p)`, `NULL == p` or the body of a `TAILQ_FOREACH` loop. Calls of system
+functions stay visible, unless they are macros, such as glibc's `alloca`. Lines of code and Halstead volume count the code as written. Without
 the filter, each `NULL` is a cast. `main.py --with-system-macros` turns the filter off, which is faster and is how the
 main results of the thesis (`result_data/with_system_makros`) were computed.

@@ -22,8 +22,17 @@ int else_if_chain(int a) {
 }
 
 int loop(int a, int b) {
-    while (errno == EINTR) {
+    while (errno) {
         a = b;
     }
     return a;
+}
+
+int hidden_condition(int a, int b) {
+    if (errno) {
+        a = b;
+    } else {
+        b = a;
+    }
+    return a + b;
 }

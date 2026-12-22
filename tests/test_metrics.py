@@ -74,11 +74,10 @@ CASES = [
         "maximum nesting level of control structures",
         [0, 1, 2, 3, 2, 1, 3, 4, 3],
     ),
-    # conditions that begin with a system macro are hidden (before, the body took their place: [1, 3, 0], [1, 3, 1]
-    # and [2, 1, 2])
-    ("system_macro_conditions.c", "number of if structures without else", [0, 1, 0]),
-    ("system_macro_conditions.c", "maximum nesting level of control structures", [1, 1, 1]),
-    ("system_macro_conditions.c", "number of variables involved in control predicates", [0, 0, 0]),
+    # NULL == p is code of the project; errno alone is hidden, without the body taking the place of the condition
+    ("system_macro_conditions.c", "number of if structures without else", [0, 1, 0, 0]),
+    ("system_macro_conditions.c", "maximum nesting level of control structures", [1, 1, 1, 1]),
+    ("system_macro_conditions.c", "number of variables involved in control predicates", [1, 0, 0, 0]),
     # if (T *p = f()) and if (init; condition) (before, the declaration shifted then and else)
     ("condition_declarations.cpp", "number of if structures without else", [1, 1, 1, 0]),
     ("condition_declarations.cpp", "maximum nesting level of control structures", [1, 2, 1, 1]),
@@ -198,6 +197,23 @@ SNIPPETS = {
         ".cpp",
         "template <class T> T f(T n) { return n <= 1 ? 1 : n * f(n - 1); }",
         {"cognitive complexity": 2},
+    ),
+    "declaration that begins with a system macro": (
+        ".c",
+        "#include <stdbool.h>\nint g(int *);\nint f(int *p) { bool ok = g(p) && *p > 3; return ok; }",
+        {"number of called functions": 1, "number of pointer arithmetic": 1, "cognitive complexity": 1},
+    ),
+    "loop that begins with a system macro": (
+        ".c",
+        "#include <sys/queue.h>\nstruct node { int n; TAILQ_ENTRY(node) next; }; TAILQ_HEAD(list, node);\n"
+        "int f(struct list *l, int s) { struct node *p; TAILQ_FOREACH(p, l, next) { if (p->n) s += p->n; } return s; }",
+        {"number of loops": 1, "number of if structures without else": 1, "number of pointer arithmetic": 2},
+    ),
+    "system macro that the project defines anew": (
+        ".c",
+        "#include <assert.h>\nvoid fail(void);\n#undef assert\n#define assert(x) do { if (!(x)) fail(); } while (0)\n"
+        "void f(int x) { assert(x); }",
+        {"number of if structures without else": 1, "number of called functions": 1},
     ),
     "else with a system macro only": (
         ".c",
