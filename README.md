@@ -50,7 +50,7 @@ uv run src/main.py --results-only        # report on the cases measured so far, 
 ```
 
 While it runs, <http://localhost:8765> shows the progress, the time left and the results so far. On a server, reach it
-with `ssh -L 8765:localhost:8765 <server>`.
+with `ssh -L 8765:localhost:8765 <server>` and start the pipeline in `tmux`: closing the SSH connection would end it.
 
 Only the cases in progress are on disk. A new case waits until 20 GB are free for it and for each running case, so a
 small disk makes the run slower; only a few images are larger (LibreOffice: 26 GB compressed). Docker Hub allows 100 anonymous image pulls per hour, `docker login` raises the limit.
@@ -75,6 +75,8 @@ uv run helpers/report.py result_data/with_system_makros  # report.html for anoth
 ```bash
 uv run pytest
 ```
+
+The tests of the metrics need the headers of the C library on Linux (`libc6-dev`) and Xcode's command line tools on macOS.
 
 The results of the thesis are in `result_data/`, each with its `report.html`. `src/clang/` holds the libclang Python bindings of LLVM 22.1.8
 (Apache-2.0 WITH LLVM-exception).
