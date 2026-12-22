@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tarfile
 import threading
+import zlib
 from pathlib import Path
 
 from . import write_json
@@ -122,7 +123,11 @@ def extract(
         on_stage("pull")
         _pull(image, stopped or threading.Event())
         on_stage("build")
-        container = _docker("create", image, "bash", "-lc", "arvo compile").stdout.strip()
+        # A killed run cannot remove its containers, which hold several GB each. The name leads back to them; it differs
+        # between checkouts, as two of them may measure the same case at the same time.
+        name = f"{dest.name}-{zlib.crc32(str(repositories_dir).encode()):08x}"
+        _docker("rm", "-f", "-v", name, check=False)
+        container = _docker("create", "--name", name, image, "bash", "-lc", "arvo compile").stdout.strip()
         _docker("start", container)
         # not `start -a`: on Ctrl+C that reports success while the container is still compiling; `wait` fails
         try:

@@ -4,6 +4,7 @@ import sqlite3
 import subprocess
 import tarfile
 import threading
+import zlib
 
 import pytest
 
@@ -132,10 +133,12 @@ def test_extraction_compiles_copies_without_binaries_and_skips_finished_cases(fa
 
     case = get_projects.extract("aac", 7, repositories, stopped=NoPause())
 
+    name = f"aac_7-{zlib.crc32(str(repositories).encode()):08x}"  # another checkout has another name for this case
     assert log.read_text().splitlines() == [
         "pull -q n132/arvo:7-vul",  # rate limited, so it is pulled again
         "pull -q n132/arvo:7-vul",
-        "create n132/arvo:7-vul bash -lc arvo compile",
+        f"rm -f -v {name}",  # what a killed run left behind
+        f"create --name {name} n132/arvo:7-vul bash -lc arvo compile",
         "start c0ffee",
         "wait c0ffee",
         "cp c0ffee:/src/aac -",
