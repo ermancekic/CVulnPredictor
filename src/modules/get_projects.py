@@ -10,7 +10,7 @@ import logging
 import shutil
 import subprocess
 import tarfile
-import time
+import threading
 from pathlib import Path
 
 from . import write_json
@@ -33,9 +33,10 @@ def _is_docker_up() -> bool:
         return False
 
 
-def _pull(image: str) -> None:
+def _pull(image: str, stopped: threading.Event) -> None:
     """Pull the image. Waits while Docker is down or its pull limit is reached, so that an outage does not let all the
-    remaining cases fail within seconds; other errors, e.g. of the network, are tried three times."""
+    remaining cases fail within seconds; other errors, e.g. of the network, are tried three times. `stopped` ends the
+    waiting: Ctrl+C also interrupts the docker command, which must not count as an error of the network."""
     attempts = 0
     while True:
         try:
@@ -44,17 +45,18 @@ def _pull(image: str) -> None:
             pull = None
         if pull and pull.returncode == 0:
             return
+        pause = 60
         if pull and "toomanyrequests" in pull.stderr:
             logging.warning("Docker Hub pull limit reached, trying %s again in 10 minutes", image)
-            time.sleep(600)
+            pause = 600
         elif not _is_docker_up():
             logging.warning("Docker is not running, trying %s again in a minute", image)
-            time.sleep(60)
         elif pull:
             attempts += 1
             if attempts == 3 or "not found" in pull.stderr or "manifest unknown" in pull.stderr:
                 raise subprocess.CalledProcessError(pull.returncode, pull.args, pull.stdout, pull.stderr)
-            time.sleep(60)
+        if stopped.wait(pause):
+            raise KeyboardInterrupt
 
 
 def _copy(container: str, source: str, dest: Path) -> bool:
@@ -99,10 +101,16 @@ def _copy(container: str, source: str, dest: Path) -> bool:
     return cp.returncode == 0
 
 
-def extract(project: str, local_id: int, repositories_dir: Path, on_stage=lambda stage: None) -> Path:
+def extract(
+    project: str,
+    local_id: int,
+    repositories_dir: Path,
+    on_stage=lambda stage: None,
+    stopped: threading.Event | None = None,
+) -> Path:
     """Extract one case unless it is already done; return its directory (repositories/<project>_<localID>).
 
-    `on_stage` is called with "pull", "build" and "copy" when these begin.
+    `on_stage` is called with "pull", "build" and "copy" when these begin; once `stopped` is set, no pull is repeated.
     """
     dest = repositories_dir / f"{project}_{local_id}"
     if (dest / MARKER).exists():
@@ -112,7 +120,7 @@ def extract(project: str, local_id: int, repositories_dir: Path, on_stage=lambda
     container = None
     try:
         on_stage("pull")
-        _pull(image)
+        _pull(image, stopped or threading.Event())
         on_stage("build")
         container = _docker("create", image, "bash", "-lc", "arvo compile").stdout.strip()
         _docker("start", container)

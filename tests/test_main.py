@@ -30,7 +30,7 @@ def pipeline(monkeypatch, tmp_path):
     """main.py on tmp_path with fake stages; returns the cases extracted and the number in progress at each start."""
     extracted, running, lock = [], [], threading.Lock()
 
-    def extract(project, local_id, repositories, on_stage):
+    def extract(project, local_id, repositories, on_stage, stopped):
         on_stage("build")
         case = repositories / f"{project}_{local_id}"
         with lock:
@@ -71,6 +71,17 @@ def test_free_disk_space_limits_the_cases_in_progress(pipeline, monkeypatch, tmp
     monkeypatch.setattr(main, "free_disk", lambda: 2.5 * main.DISK_RESERVE)  # enough for two cases
     process(tmp_path, workers=4)
     assert max(running) == 2
+
+
+def test_ctrl_c_reaches_the_cases_in_progress(pipeline, monkeypatch, tmp_path):
+    def extract(project, local_id, repositories, on_stage, stopped):
+        signal.pthread_kill(threading.main_thread().ident, signal.SIGINT)
+        assert stopped.wait(10)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(get_projects, "extract", extract)
+    with pytest.raises(KeyboardInterrupt):
+        process(tmp_path, workers=1)
 
 
 def test_only_crashes_in_the_sources_of_the_project_are_processed(tmp_path):

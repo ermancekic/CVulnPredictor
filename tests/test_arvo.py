@@ -3,6 +3,7 @@ import os
 import sqlite3
 import subprocess
 import tarfile
+import threading
 
 import pytest
 
@@ -82,6 +83,18 @@ def test_export_writes_one_file_per_project(tmp_path):
     }
 
 
+class NoPause(threading.Event):
+    """Stands in for the event that Ctrl+C sets: notes the pauses between two pulls instead of waiting."""
+
+    def __init__(self):
+        super().__init__()
+        self.pauses = []
+
+    def wait(self, timeout=None):
+        self.pauses.append(timeout)
+        return self.is_set()
+
+
 @pytest.fixture
 def fake_docker(monkeypatch, tmp_path):
     """Install a shell script as `docker` whose case statement starts with `cases`."""
@@ -97,7 +110,7 @@ def fake_docker(monkeypatch, tmp_path):
     return install
 
 
-def test_extraction_compiles_copies_without_binaries_and_skips_finished_cases(monkeypatch, fake_docker, tmp_path):
+def test_extraction_compiles_copies_without_binaries_and_skips_finished_cases(fake_docker, tmp_path):
     image = tmp_path / "image"  # file system of a fake ARVO image
     (image / "src" / "aac" / ".git").mkdir(parents=True)
     (image / "src" / "aac" / "a.c").write_text("int a;\n")
@@ -114,11 +127,10 @@ def test_extraction_compiles_copies_without_binaries_and_skips_finished_cases(mo
   create) echo c0ffee ;;
   wait) echo 0 ;;
   cp) path="${{2#*:}}"; COPYFILE_DISABLE=1 tar -C "{image}$(dirname "$path")" -cf - "$(basename "$path")" ;;""")
-    monkeypatch.setattr(get_projects.time, "sleep", lambda seconds: None)
     repositories = tmp_path / "repositories"
     (repositories / "aac_7" / "partial").mkdir(parents=True)  # leftover of an interrupted run
 
-    case = get_projects.extract("aac", 7, repositories)
+    case = get_projects.extract("aac", 7, repositories, stopped=NoPause())
 
     assert log.read_text().splitlines() == [
         "pull -q n132/arvo:7-vul",  # rate limited, so it is pulled again
@@ -199,31 +211,39 @@ cp) tar -cf - -C "{tmp_path / "image"}" demo ;;""")
         ("exit 0", "manifest unknown", 1),  # no such image
     ],
 )
-def test_pull_waits_for_docker_and_retries_the_network(monkeypatch, fake_docker, tmp_path, version, error, pulls):
+def test_pull_waits_for_docker_and_retries_the_network(fake_docker, tmp_path, version, error, pulls):
     count = tmp_path / "count"
     log = fake_docker(f"""
 pull) echo x >> "{count}"; [ $(wc -l < "{count}") -ge 5 ] && exit 0; echo "{error}" >&2; exit 1 ;;
 version) {version} ;;""")
-    monkeypatch.setattr(get_projects.time, "sleep", lambda seconds: None)
 
     if pulls == 5:
-        get_projects._pull("image")
+        get_projects._pull("image", NoPause())
     else:
         with pytest.raises(subprocess.CalledProcessError, match="pull"):
-            get_projects._pull("image")
+            get_projects._pull("image", NoPause())
 
     assert sum(line.startswith("pull") for line in log.read_text().splitlines()) == pulls
 
 
 def test_pull_waits_while_the_docker_command_is_missing(monkeypatch, fake_docker, tmp_path):
     monkeypatch.setenv("PATH", str(tmp_path / "bin"))  # still empty
-    waits = []
 
-    def sleep(seconds):
-        waits.append(seconds)
-        if len(waits) == 2:
-            fake_docker("pull) exit 0 ;;")
+    class DockerReturns(NoPause):
+        def wait(self, timeout=None):
+            if len(self.pauses) == 1:
+                fake_docker("pull) exit 0 ;;")
+            return super().wait(timeout)
 
-    monkeypatch.setattr(get_projects.time, "sleep", sleep)
-    get_projects._pull("image")
-    assert waits == [60, 60]
+    stopped = DockerReturns()
+    get_projects._pull("image", stopped)
+    assert stopped.pauses == [60, 60]
+
+
+def test_an_interrupted_pull_is_not_repeated(fake_docker):
+    log = fake_docker('pull) echo "context canceled" >&2; exit 130 ;;')  # Ctrl+C also reaches the docker command
+    stopped = threading.Event()
+    stopped.set()
+    with pytest.raises(KeyboardInterrupt):
+        get_projects._pull("image", stopped)
+    assert log.read_text().splitlines() == ["pull -q image", "version"]

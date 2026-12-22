@@ -84,23 +84,23 @@ def process_cases(
     view = live.Live([f"{p}_{i}" for p, i in cases], {f"{p}_{i}" for p, i in todo}, DATA_DIR)
     if port is not None:
         view.start(port)
-    disk, active, stopped = threading.Condition(), 0, False
+    disk, active, stopped = threading.Condition(), 0, threading.Event()
     spawn = multiprocessing.get_context("spawn")  # forking would copy the locks the other threads hold
 
     def handle(project: str, local_id: int) -> bool:
         nonlocal active
         case = f"{project}_{local_id}"
         with disk:  # a new extraction waits for free disk space, unless nothing else is running
-            while active and not stopped and free_disk() < DISK_RESERVE * (active + 1):
+            while active and not stopped.is_set() and free_disk() < DISK_RESERVE * (active + 1):
                 view.stage(case, "disk")
                 disk.wait(timeout=60)
-            if stopped:
+            if stopped.is_set():
                 return False
             active += 1
         case_dir = REPOSITORIES_DIR / case
         metrics = calculate_metrics.metrics_path(DATA_DIR, case)
         try:
-            get_projects.extract(project, local_id, REPOSITORIES_DIR, lambda stage: view.stage(case, stage))
+            get_projects.extract(project, local_id, REPOSITORIES_DIR, lambda stage: view.stage(case, stage), stopped)
             if (case_dir / get_projects.MARKER).exists():
                 view.stage(case, "measure")
                 with ProcessPoolExecutor(1, spawn, setup_logging) as pool:  # a crash of libclang costs only this case
@@ -123,8 +123,8 @@ def process_cases(
         try:
             done = sum(threads.map(lambda case: handle(*case), todo))
         except KeyboardInterrupt:
-            with disk:  # cases still waiting for disk space must not start any more
-                stopped = True
+            stopped.set()  # cases that wait for disk space or for Docker must not go on
+            with disk:
                 disk.notify_all()
             raise
     view.stop_results()
