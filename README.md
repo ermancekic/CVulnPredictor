@@ -78,5 +78,8 @@ uv run pytest
 
 The tests of the metrics need the headers of the C library on Linux (`libc6-dev`) and Xcode's command line tools on macOS.
 
-The results of the thesis are in `result_data/`, each with its `report.html`. `src/clang/` holds the libclang Python bindings of LLVM 22.1.8
-(Apache-2.0 WITH LLVM-exception).
+The results of the thesis are in `result_data/`, each with its `report.html`.
+
+## License
+
+[MIT](LICENSE), except for `src/clang/`: it holds the libclang Python bindings of LLVM 22.1.8 (Apache-2.0 WITH LLVM-exception).
